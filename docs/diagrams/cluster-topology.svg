@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1100" height="800" viewBox="0 0 1100 800" role="img" aria-labelledby="t d">
   <title id="t">Cluster topology: three K3s VMs cloned from one template</title>
-  <desc id="d">Terraform reads the template name from packer-manifest.json and clones the Debian 13 template, VM 900, into three VMs inside the existing Proxmox resource pool k3s-csi: kube-master-01 (VM 200, 4 vCPU, 12 GB memory), kube-worker-01 (VM 201) and kube-worker-02 (VM 202), each worker with 6 vCPU and 24 GB memory. Every VM has a 96 GB disk and two network interfaces: one on bridge vmbr0, the management network 10.9.9.0/24, and one on bridge vmbr1, the services network 10.9.8.0/24, with host addresses .50, .51 and .52. Each worker also gets a GPU virtual function through the Proxmox PCI mapping k3s-worker-gpus. Each worker stores the control plane's SMBIOS UUID in force_recreate_on_change_of, so replacing the control plane recreates both workers.</desc>
+  <desc id="d">Terraform reads the template name from packer-manifest.json and clones the Debian 13 template, VM 900, into three VMs: kube-master-01 (VM 200, 4 vCPU, 12 GB memory), kube-worker-01 (VM 201) and kube-worker-02 (VM 202), each worker with 6 vCPU and 24 GB memory. Every VM has a 96 GB disk and two network interfaces: one on bridge vmbr0, the management network 10.9.9.0/24, and one on bridge vmbr1, the services network 10.9.8.0/24, with host addresses .50, .51 and .52. Each worker also gets a GPU virtual function through the Proxmox PCI mapping k3s-worker-gpus. Each worker stores the control plane's SMBIOS UUID in force_recreate_on_change_of, so replacing the control plane recreates both workers.</desc>
   <defs>
     <radialGradient id="ga"><stop offset="0" stop-color="#3B82F6" stop-opacity=".55"/><stop offset="1" stop-color="#3B82F6" stop-opacity="0"/></radialGradient>
     <radialGradient id="gb"><stop offset="0" stop-color="#6366F1" stop-opacity=".45"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
@@ -123,7 +123,7 @@
     <text x="833" y="158">replaces all three VMs.</text>
   </g>
 
-  <!-- resource pool and the three VMs -->
+  <!-- the three VMs -->
   <rect class="lane" x="150" y="228" width="920" height="392" rx="22"/><rect class="rim" x="150.5" y="228.5" width="919" height="391" rx="21.5"/>
   <rect class="card" x="164" y="244" width="274" height="340" rx="20"/><rect class="rim" x="164.5" y="244.5" width="273" height="339" rx="19.5"/>
   <rect class="card" x="472" y="244" width="274" height="340" rx="20"/><rect class="rim" x="472.5" y="244.5" width="273" height="339" rx="19.5"/>
@@ -187,7 +187,7 @@
   <text class="t3" x="188" y="560.5" font-size="13">no PCI device</text>
   <rect class="wf" x="486" y="542" width="246" height="28" rx="8"/><text class="wft mono" x="496" y="560.55" font-size="13">pci0  GPU virtual function</text>
   <rect class="wf" x="794" y="542" width="246" height="28" rx="8"/><text class="wft mono" x="804" y="560.55" font-size="13">pci0  GPU virtual function</text>
-  <text x="164" y="606" font-size="12.5"><tspan class="acc" font-size="11.5" font-weight="700" letter-spacing="1.5">RESOURCE POOL</tspan> <tspan class="t1 mono" dx="6">k3s-csi</tspan> <tspan class="t2" dx="6">an existing pool; all three VMs join it</tspan></text>
+  <text x="164" y="606" font-size="12.5"><tspan class="acc" font-size="11.5" font-weight="700" letter-spacing="1.5">RESOURCE POOL</tspan> <tspan class="t1 mono" dx="6">none</tspan> <tspan class="t2" dx="6">k3s-csi went with Proxmox CSI (ADR 0017)</tspan></text>
   <path class="side" d="M609 650V581M917 650V581"/><path class="sidehead" d="M609 571l-5 9h10z"/><path class="sidehead" d="M917 571l-5 9h10z"/>
   <rect class="lane" x="150" y="650" width="920" height="44" rx="14"/><rect class="rim" x="150.5" y="650.5" width="919" height="43" rx="13.5"/>
   <rect class="tile" x="162" y="657" width="30" height="30" rx="9"/><text class="acc" x="177" y="675.8" font-size="10" font-weight="800" text-anchor="middle">GPU</text>
@@ -201,6 +201,6 @@
     <text class="t3" x="40" y="751">Rebuild cohort</text>
     <text class="t1" x="150" y="751">A replaced control plane gets a new UUID, so Terraform recreates both workers with it.</text>
     <text class="t3" x="40" y="774">Data disks</text>
-    <text class="t1" x="150" y="774">Proxmox CSI attaches them later; Terraform ignores <tspan class="mono" font-size="12.5">disks[0].scsi</tspan>.</text>
+    <text class="t1" x="150" y="774">None on these VMs: retained volumes come over iSCSI from the storage VM (ADR 0017).</text>
   </g>
 </svg>

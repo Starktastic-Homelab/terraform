@@ -134,17 +134,13 @@ def main():
         check('disabled by source default', legacy, noop)
         check('first activation replaces workers', legacy,
               dict(noop, **{node: ['delete', 'create'] for node in WORKERS}), enabled)
-        pool = '-var=k3s_resource_pool=offline-csi'
-        document = check('pool enrollment updates VMs without replacement', legacy,
-                         {node: ['update'] for node in NODES}, pool)
         enrolled = copy.deepcopy(legacy)
-        for change in document['resource_changes']:
-            assert change['change']['after']['pool'] == 'offline-csi'
-            attributes(enrolled, change['address']).update(change['change']['after'])
-        check('existing pool membership is stable', enrolled, noop, pool)
-        document = check('worker recreation retains pool membership', enrolled,
-                         dict(noop, **{WORKERS[0]: ['delete', 'create']}), pool, '-replace=' + WORKERS[0])
-        assert all(change['change']['after']['pool'] == 'offline-csi' for change in document['resource_changes'])
+        for node in NODES:
+            attributes(enrolled, node)['pool'] = 'offline-csi'
+        document = check('pool removal updates VMs without replacement', enrolled, {node: ['update'] for node in NODES})
+        assert all(change['change']['after'].get('pool') in (None, '') for change in document['resource_changes'])
+        refusal = run(root, 'plan', '-refresh=false', '-input=false', '-no-color', '-var=k3s_resource_pool=x', success=False)
+        assert 'undeclared variable' in (refusal.stdout + refusal.stderr).lower()
         attributes(interrupted, MASTER)['smbios'] = []
         state_file.write_text(json.dumps(interrupted))
         refusal = run(root, 'plan', '-refresh=false', '-input=false', '-no-color', enabled, success=False)
