@@ -171,5 +171,5 @@ The pool must exist before enrollment; a source merge with the default `null`
 does not activate membership or grant CSI access. Integrated permissions and
 replacement behavior still need disposable-lab qualification before activation.
 
-The provider-plan regression suite also covers pool enrollment, stable membership
-and membership after worker replacement, without API access or an apply.
+The provider-plan regression suite now covers pool removal instead: dropping an existing membership is an
+in-place update with no replacement, and `k3s_resource_pool` is refused as an undeclared variable.
