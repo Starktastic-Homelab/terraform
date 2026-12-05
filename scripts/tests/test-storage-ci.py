@@ -3,6 +3,8 @@
 
 Step scripts run with sh, not bash: the hashicorp/terraform image has no bash until the S3 step installs it,
 and drift.yml never installs it. No real terraform, Proxmox, S3 or GitHub is contacted.
+One exception: apply.yml's check-conditions step runs on ubuntu-latest with no container, so GitHub uses bash;
+CheckConditions runs it under bash.
 """
 import base64
 import json
@@ -72,10 +74,10 @@ class Sandbox:
         path.write_text('#!/bin/sh\n' + body)
         path.chmod(0o755)
 
-    def run(self, script, env):
+    def run(self, script, env, shell='sh'):
         env = dict(env, PATH=str(self.bin) + os.pathsep + os.environ['PATH'], GITHUB_OUTPUT=str(self.output),
                    CALLS=str(self.calls), HOME=str(self.dir))
-        return subprocess.run(['sh', '-e', '-c', script], cwd=self.dir, env=env, text=True, capture_output=True)
+        return subprocess.run([shell, '-e', '-c', script], cwd=self.dir, env=env, text=True, capture_output=True)
 
     def outputs(self):
         return dict(line.split('=', 1) for line in self.output.read_text().splitlines())
@@ -291,6 +293,53 @@ class ApplyWorkflow(unittest.TestCase):
                                       're-run the PR plan', run.stdout + run.stderr)
                     else:
                         self.assertEqual(run.returncode, 0, run.stderr)
+
+
+class CheckConditions(unittest.TestCase):
+    """apply.yml's check-conditions script, run under bash against a fake gh."""
+    GH = 'pr view 7 --repo o/r --json commits --jq .commits[-1].messageHeadline + " " + .commits[-1].messageBody\n'
+
+    def check(self, **env):
+        box = Sandbox(self)
+        box.fake('gh', 'echo "$*" >> "$CALLS"\necho "$LAST_COMMIT"\nexit "${GH_EXIT:-0}"\n')
+        script = step(workflow('apply.yml')['jobs']['check-conditions'], 'id', 'check')['run']
+        base = {'EVENT_NAME': 'pull_request', 'PR_MERGED': '', 'PR_TITLE': 'Bump provider', 'PR_BODY': '',
+                'PR_NUMBER': '7', 'REPO': 'o/r', 'LAST_COMMIT': 'Bump provider'}
+        return box, box.run(script, {**base, **env}, shell='bash')
+
+    def test_dispatch_and_merged_run_closed_and_skipped_do_not(self):
+        for env, should_run, asks_gh in [
+                ({'EVENT_NAME': 'workflow_dispatch'}, 'true', False),
+                ({'PR_MERGED': 'true'}, 'true', True),
+                ({'PR_MERGED': 'true', 'PR_TITLE': 'Docs [skip ci]'}, 'false', True),
+                ({'PR_MERGED': 'true', 'LAST_COMMIT': 'docs [ci skip]'}, 'false', True),
+                ({'PR_MERGED': 'true', 'PR_BODY': 'Notes\n[no ci]\n'}, 'false', True),
+                ({'PR_MERGED': 'false'}, 'false', False)]:
+            with self.subTest(env=env):
+                box, run = self.check(**env)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(box.outputs(), {'should_run': should_run, 'apply_mode': 'normal'})
+                self.assertEqual(box.read('calls'), self.GH if asks_gh else '')
+
+    def test_unknown_merged_flag_fails_closed(self):
+        # An empty payload or an event added later must be a red run, never a green run that applied nothing.
+        for env in [{}, {'EVENT_NAME': 'push'}, {'EVENT_NAME': ''}, {'PR_MERGED': 'True'}, {'PR_MERGED': 'null'},
+                    {'PR_MERGED': 'true', 'GH_EXIT': '1'}]:  # gh failed: the skip scan cannot be trusted
+            with self.subTest(env=env):
+                box, run = self.check(**env)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(box.read('output'), '')
+
+    def test_step_is_bash_and_gets_the_payload_fields(self):
+        doc = workflow('apply.yml')
+        job = doc['jobs']['check-conditions']
+        check = step(job, 'id', 'check')
+        # No container and no shell key: GitHub runs the step with bash -e, as check() does.
+        self.assertEqual((job['runs-on'], 'container' in job, 'shell' in check, 'defaults' in doc),
+                         ('ubuntu-latest', False, False, False))
+        self.assertEqual(check['env'], {
+            'GH_TOKEN': '${{ github.token }}', 'EVENT_NAME': '${{ github.event_name }}', 'REPO': '${{ github.repository }}',
+            **{'PR_' + k.upper(): '${{ github.event.pull_request.%s }}' % k for k in ('merged', 'title', 'body', 'number')}})
 
 
 class DriftWorkflow(unittest.TestCase):

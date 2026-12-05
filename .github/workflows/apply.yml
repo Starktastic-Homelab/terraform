@@ -90,6 +90,13 @@ jobs:
               echo "🔄 Drain mode selected and confirmed."
               APPLY_MODE="drain"
             fi
+
+          elif [[ "$PR_MERGED" == "false" ]]; then
+            echo "PR closed without merging: nothing to apply."
+
+          else
+            echo "❌ Event '$EVENT_NAME' with merged flag '$PR_MERGED' is neither a dispatch nor a closed PR."
+            exit 1
           fi
 
           echo "should_run=$SHOULD_RUN" >> $GITHUB_OUTPUT
