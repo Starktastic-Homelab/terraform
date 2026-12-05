@@ -82,9 +82,10 @@ to an S3 bucket under `pr-<n>/` instead of a workflow artifact that anyone could
 | destroy | the destroy box and the confirm box | `terraform destroy`, then a fresh `terraform apply` with no saved plan |
 
 Ticking drain or destroy without the confirm box fails the run, and so does ticking both. A skip pattern
-such as `[skip ci]` in the pull request title, body or last commit message stops the run before it
-starts. The marker belongs in the title or body, not in a commit message. Drain mode cordons everything first because draining one node at a time made the evicted pods
-pile onto the next node to be drained.
+such as `[skip ci]` in the pull request title or body ends the run without an apply. Keep the marker out
+of commit messages: `check-conditions` reads the last one too, but GitHub may then start no run at all.
+Drain mode cordons everything first because draining one node at a time made the evicted pods pile onto
+the next node to be drained.
 
 **The apply holds a lock.** The `apply` job runs `scripts/maintenance_apply.py` on the self-hosted runner
 with the runner's `/var/lib/homelab-maintenance` directory mounted. The lock helper comes from the
@@ -99,11 +100,11 @@ keep two applies apart.
 there. Otherwise `trigger-ansible` sends `infrastructure-changed` with the payload `drained_nodes`: the
 nodes that were schedulable before the cordon, or an empty list outside drain mode. Terraform never
 uncordons. Ansible does that after K3s is back, for the nodes on that list. `cleanup` then deletes
-the saved plan. It runs for every closed pull request, merged or not, and keeps the plan only when
+the saved plan. It runs for every closed pull request, merged or not, and keeps the plan when
 `check-conditions` or the apply failed or was cancelled, so that a re-run can still use it.
 
-Starting `apply.yml` by hand makes a fresh plan of `main`, applies that plan file, and always dispatches.
-The run still takes the lock. `-auto-approve` is destroy mode only.
+Starting `apply.yml` by hand makes a fresh plan of the branch it is started on (normally `main`), applies
+that plan file, and always dispatches. The run still takes the lock. `-auto-approve` is destroy mode only.
 
 **Drift becomes an issue.** Every day at 08:00 UTC, `drift.yml` plans against the live state. If the plan
 has changes it opens an issue labelled `drift`, or comments on the one already open. When a later plan
@@ -131,7 +132,7 @@ comes back clean it comments and closes the issue.
 | Workflow | Runs on | What it does |
 |---|---|---|
 | `validate-and-plan.yml` | pull request | Runs the two test suites, validates, plans, saves the plan file and comments the plan on the pull request |
-| `apply.yml` | pull request merged, manual | Applies the saved plan under the maintenance lock, dispatches ansible if anything changed, deletes the saved plan |
+| `apply.yml` | pull request closed, manual | Applies the saved plan of a merged pull request under the maintenance lock, dispatches ansible if anything changed, deletes the saved plan |
 | `drift.yml` | daily 08:00 UTC, manual | Plans against the live state; opens, comments on or closes the drift issue |
 | `format.yml` | pull request, manual | Runs `terraform fmt` and Prettier on YAML and JSON, and commits the result |
 | `readme-images.yml` | pull request that touches Markdown or `docs/diagrams/` | Checks that every image a Markdown file references exists |
@@ -151,7 +152,7 @@ terraform init -backend=false && terraform validate
 # Rebuild cohort: real provider plans in a temporary copy, never an apply
 python3 scripts/tests/test-rebuild-cohort.py
 
-# Locked apply against fake tools; needs PyYAML and the lock helper from ansible at the pinned commit
+# Locked apply against fake tools; needs PyYAML and the lock helper from ansible main
 PYTHONPATH=<ansible checkout>/scripts python3 scripts/tests/test-maintenance-workflow.py
 ```
 
