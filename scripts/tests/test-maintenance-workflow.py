@@ -458,6 +458,22 @@ class PveRequestTests(unittest.TestCase):
         self.assertEqual((seen['method'],seen['body']),('GET',None))
 
 class WiringTests(unittest.TestCase):
+    def test_cleanup_deletes_the_plan_of_every_closed_pr_unless_a_rerun_needs_it(self):
+        import yaml
+        condition=' '.join(yaml.safe_load((ROOT/'.github/workflows/apply.yml').read_text())['jobs']['cleanup']['if'].split())
+        # A status function is needed: without one a skipped apply job (unmerged, skip marker) skips the delete too.
+        self.assertTrue(condition.startswith('!cancelled() && '),condition)
+        for gate in ['always()','failure()','success()']:self.assertNotIn(gate,condition)
+        results=['success','failure','cancelled','skipped']
+        for event in ['pull_request','push','','workflow_dispatch']:
+            for check in results:
+                for apply in results:
+                    expression=(condition[len('!cancelled() && '):].replace('&&',' and ').replace('github.event_name',repr(event))
+                                .replace('needs.check-conditions.result',repr(check)).replace('needs.apply.result',repr(apply)))
+                    # Kept after a failed or cancelled check or apply: a re-run of that job may still download the plan.
+                    self.assertEqual(eval(expression,{'__builtins__':{}},{}),
+                                     event!='workflow_dispatch' and check=='success' and apply in('success','skipped'),(event,check,apply))
+
     def test_trigger_is_pull_request_closed_and_only_dispatch_skips_the_saved_plan(self):
         import yaml
         text=(ROOT/'.github/workflows/apply.yml').read_text()

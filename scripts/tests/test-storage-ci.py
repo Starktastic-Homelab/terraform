@@ -342,6 +342,38 @@ class CheckConditions(unittest.TestCase):
             **{'PR_' + k.upper(): '${{ github.event.pull_request.%s }}' % k for k in ('merged', 'title', 'body', 'number')}})
 
 
+class Cleanup(unittest.TestCase):
+    """apply.yml's cleanup step, run under sh against a fake aws."""
+
+    def setUp(self):
+        self.job = workflow('apply.yml')['jobs']['cleanup']
+
+    def delete(self, number):
+        box = Sandbox(self)
+        box.fake('aws', 'echo "$*" >> "$CALLS"\n')
+        return box, box.run(self.job['steps'][0]['run'], {'TF_PLAN_BUCKET': 's3://plans', 'PR_NUMBER': number})
+
+    def test_deletes_only_this_prs_prefix(self):
+        box, run = self.delete('7')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(box.read('calls'), 's3 rm s3://plans/pr-7/ --recursive --quiet\n')
+
+    def test_refuses_a_missing_or_odd_pr_number(self):
+        # "pr-" is a prefix of every PR's plan, so an empty or odd number must never reach the delete.
+        for number in ('', ' ', '7 8', '7/', '*', '-1', 'abc'):
+            with self.subTest(number=number):
+                box, run = self.delete(number)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(box.read('calls'), '')
+
+    def test_job_env_carries_the_bucket_and_the_number(self):
+        self.assertEqual(self.job['env'], {
+            **{'AWS_' + k: '${{ secrets.S3_%s }}' % v for k, v in (
+                ('ACCESS_KEY_ID', 'ACCESS_KEY'), ('SECRET_ACCESS_KEY', 'SECRET_KEY'), ('ENDPOINT_URL', 'ENDPOINT'))},
+            'TF_PLAN_BUCKET': 's3://${{ secrets.S3_TF_PLAN_BUCKET }}',
+            'PR_NUMBER': '${{ github.event.pull_request.number }}'})
+
+
 class DriftWorkflow(unittest.TestCase):
     def setUp(self):
         self.job = workflow('drift.yml')['jobs']['check']
