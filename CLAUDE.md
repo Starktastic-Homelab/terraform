@@ -6,9 +6,21 @@ overview is `../CLAUDE.md`.
 
 ## What runs live
 
-- **Merging a PR into `main` is an apply** (`apply.yml`, `pull_request_target: closed`). It applies the
+- **Merging a PR into `main` is an apply** (`apply.yml`, `pull_request: closed`; not `pull_request_target`, which GitHub blocks
+  on public repos by default since 2026-12-02). It applies the
   plan saved by the PR's `validate-and-plan.yml` run, which includes *all* drift, not just the diff.
   Only `README.md`/`renovate.json` are path-ignored: docs-only PRs need `[skip ci]` in the PR title.
+- The skip marker goes in the PR title or body only, never in a commit message: GitHub may read a marker in a
+  commit message itself, and then no run exists at all.
+- Every closed PR makes an `apply.yml` run. A PR closed unmerged ends without an apply; a PR closed with a merge
+  conflict gets no run. Anything that is not a dispatch and has no `true`/`false` merged flag fails `check-conditions`.
+- Outside destroy mode only a manual dispatch makes a fresh plan; every other event needs the saved plan.
+- A merged fork PR gets no secrets: it fails at the plan download (destroy mode: at `terraform init`, with the lock held).
+- `cleanup` deletes `pr-<n>/` for every closed PR (merged, unmerged, skip marker, destroy mode). It keeps the plan
+  when `check-conditions` or the apply failed or was cancelled, so a re-run can use it; if the run is settled
+  another way, delete the prefix by hand.
+- After reopening a closed PR, push once more before merging: the reopen makes a new plan, but a delete still
+  waiting from the close can remove it.
 - PR-body checkboxes (`.github/PULL_REQUEST_TEMPLATE.md`) pick drain or destroy mode (confirm box
   required). Destroy = `destroy -auto-approve` then `apply -auto-approve`: everything is recreated.
 - `workflow_dispatch` on `apply.yml` plans and applies that unreviewed plan (CSI wwn guard applies) and always
@@ -28,7 +40,7 @@ terraform init -backend=false && terraform validate   # writes .terraform/ and a
 python3 scripts/tests/test-rebuild-cohort.py          # temp copy, no backend, never applies; needs
                                                       # terraform (TERRAFORM=) + providers (COHORT_PLUGIN_DIR=)
 PYTHONPATH=<ansible@pinned-SHA>/scripts python3 scripts/tests/test-maintenance-workflow.py  # PyYAML
-python3 scripts/tests/test-storage-ci.py               # workflow wiring + step scripts under sh; PyYAML
+python3 scripts/tests/test-storage-ci.py               # workflow wiring + step scripts under sh (check-conditions under bash); PyYAML
 python3 scripts/check-readme-images.py
 ```
 

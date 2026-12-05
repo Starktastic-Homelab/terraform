@@ -83,12 +83,12 @@ to an S3 bucket under `pr-<n>/` instead of a workflow artifact that anyone could
 
 Ticking drain or destroy without the confirm box fails the run, and so does ticking both. A skip pattern
 such as `[skip ci]` in the pull request title, body or last commit message stops the run before it
-starts. Drain mode cordons everything first because draining one node at a time made the evicted pods
+starts. The marker belongs in the title or body, not in a commit message. Drain mode cordons everything first because draining one node at a time made the evicted pods
 pile onto the next node to be drained.
 
 **The apply holds a lock.** The `apply` job runs `scripts/maintenance_apply.py` on the self-hosted runner
 with the runner's `/var/lib/homelab-maintenance` directory mounted. The lock helper comes from the
-ansible repository at a pinned commit, and ansible's deploy takes the same lock. The script acquires the
+ansible repository at `main`, and ansible's deploy takes the same lock. The script acquires the
 lock as `terraform-<mode>`, verifies ownership before every `kubectl` and `terraform` command, moves the
 lock through `applying` and `recovering`, and releases it at the end. A failed command leaves the lock
 held: nothing else can start, no dispatch is sent, and a person has to reconcile and release it. The
@@ -98,11 +98,12 @@ keep two applies apart.
 **Ansible hears about changes only.** A saved plan with no changes takes and releases the lock and stops
 there. Otherwise `trigger-ansible` sends `infrastructure-changed` with the payload `drained_nodes`: the
 nodes that were schedulable before the cordon, or an empty list outside drain mode. Terraform never
-uncordons. Ansible does that after K3s is back, for the nodes on that list. After a saved-plan run,
-`cleanup` deletes the plan from the bucket.
+uncordons. Ansible does that after K3s is back, for the nodes on that list. `cleanup` then deletes
+the saved plan. It runs for every closed pull request, merged or not, and keeps the plan only when
+`check-conditions` or the apply failed or was cancelled, so that a re-run can still use it.
 
-Starting `apply.yml` by hand skips the saved plan only. The run still takes the lock, but it plans and
-applies in one step with `terraform apply -auto-approve`, and it always dispatches.
+Starting `apply.yml` by hand makes a fresh plan of `main`, applies that plan file, and always dispatches.
+The run still takes the lock. `-auto-approve` is destroy mode only.
 
 **Drift becomes an issue.** Every day at 08:00 UTC, `drift.yml` plans against the live state. If the plan
 has changes it opens an issue labelled `drift`, or comments on the one already open. When a later plan
