@@ -1,7 +1,7 @@
 name: Terraform apply
 
 on:
-  pull_request_target:
+  pull_request:
     branches:
       - main
     types:
@@ -146,11 +146,11 @@ jobs:
       # The saved plan holds prior state, so it comes straight from S3 rather
       # than through an artifact of this public repo.
       - name: Install AWS CLI for the local S3 composite action
-        if: env.APPLY_MODE != 'destroy' && github.event_name == 'pull_request_target'
+        if: env.APPLY_MODE != 'destroy' && github.event_name != 'workflow_dispatch'
         run: apt-get update && apt-get install -y awscli
 
       - name: Download Terraform plan and exitcode from S3
-        if: env.APPLY_MODE != 'destroy' && github.event_name == 'pull_request_target'
+        if: env.APPLY_MODE != 'destroy' && github.event_name != 'workflow_dispatch'
         uses: ./.github/actions/s3-cp
         with:
           aws_access_key_id: ${{ secrets.S3_ACCESS_KEY }}
@@ -164,7 +164,7 @@ jobs:
       # Before any mutation: a PR planned before the storage tfvars landed has no storage plan, and failing
       # later would apply k3s and then lose its ansible dispatch to the failed storage step.
       - name: Require the storage plan
-        if: env.APPLY_MODE != 'destroy' && github.event_name == 'pull_request_target'
+        if: env.APPLY_MODE != 'destroy' && github.event_name != 'workflow_dispatch'
         run: |
           if [ -f storage/terraform.tfvars ] && [ ! -f storage/plan.exitcode ]; then
             echo 'storage/terraform.tfvars exists but the PR has no storage plan; re-run the PR plan'
@@ -192,7 +192,7 @@ jobs:
       - name: Acquire ownership and execute infrastructure operation
         id: apply
         run: |
-          if [ "$EVENT_NAME" = pull_request_target ] && [ "$APPLY_MODE" != destroy ]; then
+          if [ "$EVENT_NAME" != workflow_dispatch ] && [ "$APPLY_MODE" != destroy ]; then
             python3 scripts/maintenance_apply.py --mode "$APPLY_MODE" --saved-plan
           else
             python3 scripts/maintenance_apply.py --mode "$APPLY_MODE"
@@ -201,7 +201,7 @@ jobs:
       # Normal mode from its saved plan only: never on dispatch or destroy, and never feeds trigger-ansible.
       - name: Apply the storage root
         id: apply-storage
-        if: env.APPLY_MODE != 'destroy' && github.event_name == 'pull_request_target'
+        if: env.APPLY_MODE != 'destroy' && github.event_name != 'workflow_dispatch'
         run: |
           if [ ! -f storage/terraform.tfvars ] && [ ! -f storage/plan.exitcode ]; then
             echo 'storage root not configured: nothing to apply'
@@ -237,7 +237,7 @@ jobs:
       !cancelled() && needs.apply.result == 'success'
         && needs.check-conditions.outputs.should_run == 'true'
         && needs.check-conditions.outputs.apply_mode != 'destroy'
-        && github.event_name == 'pull_request_target'
+        && github.event_name != 'workflow_dispatch'
     runs-on: self-hosted
     container:
       image: amazon/aws-cli:latest

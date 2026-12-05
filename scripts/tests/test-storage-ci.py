@@ -234,6 +234,18 @@ class ApplyWorkflow(unittest.TestCase):
         self.storage = step(self.job, 'id', 'apply-storage')
         self.download = step(self.job, 'name', 'Download Terraform plan and exitcode from S3')
 
+    def test_saved_plan_used_unless_dispatch_or_destroy(self):
+        script = step(self.job, 'id', 'apply')['run']
+        for event in ('pull_request', 'push', '', 'workflow_dispatch'):
+            for mode in ('normal', 'drain', 'destroy'):
+                with self.subTest(event=event, mode=mode):
+                    box = Sandbox(self)
+                    run = box.run(script, {'EVENT_NAME': event, 'APPLY_MODE': mode})
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    saved = event != 'workflow_dispatch' and mode != 'destroy'
+                    self.assertEqual(box.read('calls').splitlines(), [
+                        'scripts/maintenance_apply.py --mode %s%s' % (mode, ' --saved-plan' if saved else '')])
+
     def test_storage_apply_never_dispatches(self):
         self.assertEqual(self.job['outputs'], {'has_changes': '${{ steps.apply.outputs.has_changes }}',
                                                'drained_nodes': '${{ steps.apply.outputs.drained_nodes }}'})
