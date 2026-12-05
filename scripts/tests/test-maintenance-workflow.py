@@ -461,7 +461,8 @@ class WiringTests(unittest.TestCase):
     def test_cleanup_deletes_the_plan_of_every_closed_pr_unless_a_rerun_needs_it(self):
         import yaml
         job=yaml.safe_load((ROOT/'.github/workflows/apply.yml').read_text())['jobs']['cleanup']
-        # The condition reads two needs by name: a job missing from the list reads as empty, and the delete runs.
+        # The condition reads two needs by name. Without apply in the list its result reads as empty (GitHub's
+        # documented rule) and the delete also runs after a failed apply; without check-conditions it never runs.
         self.assertEqual(set(job['needs']),{'check-conditions','apply','trigger-ansible'})
         condition=' '.join(job['if'].split())
         # A status function is needed: without one a skipped apply job (unmerged, skip marker) skips the delete too.
