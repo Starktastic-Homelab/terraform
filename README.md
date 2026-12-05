@@ -30,7 +30,7 @@ image. When an apply changes anything, this repository sends the `repository_dis
 ### What Terraform creates
 
 <p align="center">
-  <img src="docs/diagrams/cluster-topology.svg" alt="Cluster topology: the Debian 13 template VM 900 is cloned into kube-master-01, kube-worker-01 and kube-worker-02 inside the k3s-csi resource pool; each VM has an address on bridges vmbr0 and vmbr1, each worker gets a GPU virtual function, and both workers are recreated when the control plane's SMBIOS UUID changes.">
+  <img src="docs/diagrams/cluster-topology.svg" alt="Cluster topology: the Debian 13 template VM 900 is cloned into kube-master-01, kube-worker-01 and kube-worker-02 ; each VM has an address on bridges vmbr0 and vmbr1, each worker gets a GPU virtual function, and both workers are recreated when the control plane's SMBIOS UUID changes.">
 </p>
 
 | VM | ID | Tags | Size | `vmbr0` (management) | `vmbr1` (services) | PCI device |
@@ -55,12 +55,11 @@ static addresses and the DNS server.
   plane's SMBIOS UUID in `force_recreate_on_change_of`. Proxmox issues a new UUID on every clone, so a new
   control plane recreates both workers, and a retry after an interrupted apply still catches a worker
   that was left behind. Worker-only changes stay independent. The rule needs exactly one control plane.
-- **Data disks belong to the CSI driver.** Proxmox CSI attaches volumes as SCSI disks, so the module
-  ignores changes to `disks[0].scsi` and manages only the boot disk and the cloud-init drive. The VMs are
-  created in the resource pool `k3s-csi`, which exists outside this repository and carries the access
-  grants, so the grants survive a VM being replaced. Ignoring the slots does not make an in-place update
-  safe: the provider rewrites every SCSI slot without `wwn=`, so `scripts/csi_wwn_guard.py` flags such an
-  update and the apply refuses it unless the pull request accepts the loss.
+- **No data disks on the k3s VMs.** Retained volumes live on the storage VM and reach the workers over
+  iSCSI (apps ADR 0017), so the module manages only the boot disk and the cloud-init drive, and the VMs
+  join no Proxmox resource pool. Proxmox CSI and its pool `k3s-csi` were retired in December 2026.
+  `scripts/csi_wwn_guard.py` still flags an in-place update of a VM whose state holds a SCSI disk, and the
+  apply refuses it unless the pull request accepts the loss.
 
 ### From pull request to dispatch
 
@@ -115,7 +114,7 @@ comes back clean it comments and closes the issue.
 |---|---|
 | `main.tf` | The two module calls, the address arithmetic and the rebuild cohort wiring |
 | `modules/vm/` | The `proxmox_vm_qemu` resource: disks, NICs, cloud-init, PCI and USB mappings, lifecycle rules |
-| `variables.tf`, `terraform.tfvars` | Counts, sizes, bridges, the resource pool and the cohort switch |
+| `variables.tf`, `terraform.tfvars` | Counts, sizes, bridges and the cohort switch |
 | `providers.tf` | The S3 backend and the pinned `telmate/proxmox` provider |
 | `outputs.tf` | IDs, names and addresses of the nodes |
 | `packer-manifest.json` | Written by packer's pull request; the `k3s` entry's `custom_data.vm_name` is read, by name |
@@ -173,8 +172,8 @@ and merge.
 ## Operations
 
 - [Storage-safe maintenance](docs/storage-safe-maintenance.md): the maintenance lock, the `drained_nodes`
-  hand-off, recovery after a failed run, CSI disk ownership, coordinated control-plane replacement and
-  pool membership. It was written before activation; both switches are now set in `terraform.tfvars`.
+  hand-off, recovery after a failed run, the wwn guard and coordinated control-plane replacement. The CSI
+  sections are history since the Proxmox CSI retirement (December 2026).
 - [Security policy](SECURITY.md): how to report a vulnerability.
 
 ---

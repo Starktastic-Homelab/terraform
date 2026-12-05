@@ -59,6 +59,10 @@ not live Terraform state; real cross-container locking remains a deployment gate
 
 ### Proxmox CSI disk ownership
 
+> History. Proxmox CSI was retired in December 2026 (apps ADR 0017, Migration 4): the module no longer ignores
+> `disks[0].scsi`, and the k3s VMs carry no SCSI data disks. The wwn guard below still runs and still fails
+> closed on any SCSI disk in state.
+
 The shared VM module reserves SCSI disk attachments for the upstream Proxmox CSI
 controller with `ignore_changes = [disks[0].scsi]`. Terraform still manages the
 virtio0 boot disk and ide2 cloud-init disk. Do not add Terraform-managed SCSI
@@ -148,6 +152,9 @@ offline checks and a no-op production plan do not qualify a live replacement.
 
 ### Persistent CSI resource-pool membership
 
+> History. `k3s_resource_pool` was removed with the Proxmox CSI retirement (December 2026); the VMs join no pool,
+> and the `k3s-csi` pool, user, token and ACLs are deleted on the Proxmox side (migration plan Task 5.4).
+
 `k3s_resource_pool` defaults to `null`, preserving existing VM placement. After
 separately creating and qualifying the shared CSI pool with Ansible's manual
 `proxmox-csi-storage.yml`, set it to that pool's name in the reviewed activation PR.
@@ -164,5 +171,5 @@ The pool must exist before enrollment; a source merge with the default `null`
 does not activate membership or grant CSI access. Integrated permissions and
 replacement behavior still need disposable-lab qualification before activation.
 
-The provider-plan regression suite also covers pool enrollment, stable membership
-and membership after worker replacement, without API access or an apply.
+The provider-plan regression suite now covers pool removal instead: dropping an existing membership is an
+in-place update with no replacement, and `k3s_resource_pool` is refused as an undeclared variable.

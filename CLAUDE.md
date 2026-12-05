@@ -53,9 +53,9 @@ next. Never commit `.terraform/`, `.terraform.lock.hcl` or `*.tfplan`.
 - `rebuild_workers_with_control_plane = true` is live: replacing the master replaces every worker, and
   the module requires exactly one master. A new Packer image replaces all VMs.
 - Worker IPs/VMIDs are offset by `master_count` (`main.tf`); NIC 0 (`ipconfig0`) is Ansible's address.
-- CSI owns data disks: `lifecycle.ignore_changes` covers `disks[0].scsi` (`modules/vm/main.tf`). Never add
-  Terraform-managed SCSI disks. Pool `k3s-csi` and the CSI image owner exist outside this repo.
-- Any in-place update of a VM holding CSI disks strips `wwn=` from every SCSI slot (provider bug, outage
+- The k3s VMs carry no data disks and join no pool: retained volumes are iSCSI from the storage VM (apps ADR
+  0017; Proxmox CSI and pool `k3s-csi` retired December 2026). Never add Terraform-managed SCSI disks.
+- Any in-place update of a VM holding SCSI disks strips `wwn=` from every SCSI slot (provider bug, outage
   2026-11-16), whatever the plan diff shows. `scripts/csi_wwn_guard.py` warns in the plan comment and
   `maintenance_apply.py` refuses such an apply unless the PR-body box (or dispatch input
   `accept_csi_wwn_loss`) accepts it; then restore wwn by hand (`docs/storage-safe-maintenance.md`
@@ -90,7 +90,7 @@ Changing a contract means changing both sides together; see `../CLAUDE.md`.
   `PM_*` secrets and `TF_VAR_SSH_PUB_KEY` by `scripts/bpg_env.sh`.
 - Storage template ← packer: the `storage` entry of `packer-manifest.json` (`scripts/storage_template_env.sh`); the
   clone check refuses when the template at that VMID is missing, has another name or another root disk.
-- `KUBECONFIG_RAW` ← ansible (org secret; used by drain mode). CSI pool ↔ ansible/apps: `terraform.tfvars`.
+- `KUBECONFIG_RAW` ← ansible (org secret; used by drain mode).
 
 ## Git
 
