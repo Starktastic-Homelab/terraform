@@ -1,7 +1,7 @@
 name: Terraform apply
 
 on:
-  pull_request_target:
+  pull_request:
     branches:
       - main
     types:
@@ -23,6 +23,8 @@ env:
 concurrency:
   group: terraform-apply
   cancel-in-progress: false
+  # Every run waits its turn. Without this GitHub keeps one waiting run and a newer one cancels it.
+  queue: max
 
 jobs:
   check-conditions:
@@ -90,6 +92,13 @@ jobs:
               echo "🔄 Drain mode selected and confirmed."
               APPLY_MODE="drain"
             fi
+
+          elif [[ "$PR_MERGED" == "false" ]]; then
+            echo "PR closed without merging: nothing to apply."
+
+          else
+            echo "❌ Event '$EVENT_NAME' with merged flag '$PR_MERGED' is neither a dispatch nor a closed PR."
+            exit 1
           fi
 
           echo "should_run=$SHOULD_RUN" >> $GITHUB_OUTPUT
@@ -146,11 +155,11 @@ jobs:
       # The saved plan holds prior state, so it comes straight from S3 rather
       # than through an artifact of this public repo.
       - name: Install AWS CLI for the local S3 composite action
-        if: env.APPLY_MODE != 'destroy' && github.event_name == 'pull_request_target'
+        if: env.APPLY_MODE != 'destroy' && github.event_name != 'workflow_dispatch'
         run: apt-get update && apt-get install -y awscli
 
       - name: Download Terraform plan and exitcode from S3
-        if: env.APPLY_MODE != 'destroy' && github.event_name == 'pull_request_target'
+        if: env.APPLY_MODE != 'destroy' && github.event_name != 'workflow_dispatch'
         uses: ./.github/actions/s3-cp
         with:
           aws_access_key_id: ${{ secrets.S3_ACCESS_KEY }}
@@ -164,7 +173,7 @@ jobs:
       # Before any mutation: a PR planned before the storage tfvars landed has no storage plan, and failing
       # later would apply k3s and then lose its ansible dispatch to the failed storage step.
       - name: Require the storage plan
-        if: env.APPLY_MODE != 'destroy' && github.event_name == 'pull_request_target'
+        if: env.APPLY_MODE != 'destroy' && github.event_name != 'workflow_dispatch'
         run: |
           if [ -f storage/terraform.tfvars ] && [ ! -f storage/plan.exitcode ]; then
             echo 'storage/terraform.tfvars exists but the PR has no storage plan; re-run the PR plan'
@@ -192,7 +201,7 @@ jobs:
       - name: Acquire ownership and execute infrastructure operation
         id: apply
         run: |
-          if [ "$EVENT_NAME" = pull_request_target ] && [ "$APPLY_MODE" != destroy ]; then
+          if [ "$EVENT_NAME" != workflow_dispatch ] && [ "$APPLY_MODE" != destroy ]; then
             python3 scripts/maintenance_apply.py --mode "$APPLY_MODE" --saved-plan
           else
             python3 scripts/maintenance_apply.py --mode "$APPLY_MODE"
@@ -201,7 +210,7 @@ jobs:
       # Normal mode from its saved plan only: never on dispatch or destroy, and never feeds trigger-ansible.
       - name: Apply the storage root
         id: apply-storage
-        if: env.APPLY_MODE != 'destroy' && github.event_name == 'pull_request_target'
+        if: env.APPLY_MODE != 'destroy' && github.event_name != 'workflow_dispatch'
         run: |
           if [ ! -f storage/terraform.tfvars ] && [ ! -f storage/plan.exitcode ]; then
             echo 'storage root not configured: nothing to apply'
@@ -233,11 +242,12 @@ jobs:
   cleanup:
     name: Cleanup after apply
     needs: [check-conditions, apply, trigger-ansible]
+    # Every closed PR, merged or not: a saved plan holds prior state and nothing uses it after the close.
+    # A failed or cancelled check or apply keeps it, because a re-run of that job may download it again.
     if: |
-      !cancelled() && needs.apply.result == 'success'
-        && needs.check-conditions.outputs.should_run == 'true'
-        && needs.check-conditions.outputs.apply_mode != 'destroy'
-        && github.event_name == 'pull_request_target'
+      !cancelled() && github.event_name != 'workflow_dispatch'
+        && needs.check-conditions.result == 'success'
+        && needs.apply.result != 'failure' && needs.apply.result != 'cancelled'
     runs-on: self-hosted
     container:
       image: amazon/aws-cli:latest
@@ -245,7 +255,13 @@ jobs:
       AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
       AWS_ENDPOINT_URL: ${{ secrets.S3_ENDPOINT }}
-      TF_PLAN_PREFIX: s3://${{ secrets.S3_TF_PLAN_BUCKET }}/pr-${{ github.event.pull_request.number }}
+      TF_PLAN_BUCKET: s3://${{ secrets.S3_TF_PLAN_BUCKET }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
       - name: Remove Terraform plan & exitcode files from S3
-        run: aws s3 rm "$TF_PLAN_PREFIX" --recursive --quiet
+        run: |
+          # "pr-" is a prefix of every PR's plan: never delete without a whole number.
+          case "$PR_NUMBER" in
+            '' | *[!0-9]*) echo "Refusing to delete: '$PR_NUMBER' is not a PR number."; exit 1 ;;
+          esac
+          aws s3 rm "$TF_PLAN_BUCKET/pr-$PR_NUMBER/" --recursive --quiet

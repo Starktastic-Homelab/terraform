@@ -129,16 +129,18 @@ class WorkflowTests(unittest.TestCase):
         self.plan={'resource_changes':[vm(WORKER,['update'],CSI_DISK)]}
         ticked='- [x] '+ACK_TEXT
         for event,extra,allowed in [
-                ('pull_request_target',{'PR_BODY':'Intro\n'+ticked+'\n'},True),
-                ('pull_request_target',{'PR_BODY':'- [ ] '+ACK_TEXT},False),
-                ('pull_request_target',{'PR_BODY':'Do not '+ticked+' yet'},False),
-                ('pull_request_target',{},False),
-                ('pull_request_target',{'PR_BODY':'Intro\r\n'+ticked+'\r\nEnd\r\n'},True),
+                ('pull_request',{'PR_BODY':'Intro\n'+ticked+'\n'},True),
+                ('pull_request',{'PR_BODY':'- [ ] '+ACK_TEXT},False),
+                ('pull_request',{'PR_BODY':'Do not '+ticked+' yet'},False),
+                ('pull_request',{},False),
+                ('pull_request',{'PR_BODY':'Intro\r\n'+ticked+'\r\nEnd\r\n'},True),
                 ('workflow_dispatch',{'ACCEPT_CSI_WWN_LOSS':'true'},True),
                 ('workflow_dispatch',{'ACCEPT_CSI_WWN_LOSS':'TRUE'},False),
                 ('workflow_dispatch',{'ACCEPT_CSI_WWN_LOSS':'false'},False),
                 ('workflow_dispatch',{'PR_BODY':ticked},False),  # each event reads only its own ack
-                ('pull_request_target',{'ACCEPT_CSI_WWN_LOSS':'true'},False)]:
+                ('pull_request',{'ACCEPT_CSI_WWN_LOSS':'true'},False),
+                ('push',{'PR_BODY':ticked},True),
+                ('',{'ACCEPT_CSI_WWN_LOSS':'true'},False)]:
             with self.subTest(event=event,extra=extra),patch.dict(os.environ,{'EVENT_NAME':event,**extra}),patch('maintenance_apply.subprocess.run',side_effect=self.run_command):
                 for key in {'PR_BODY','ACCEPT_CSI_WWN_LOSS'}-extra.keys():os.environ.pop(key,None)
                 self.commands=[];self.output.unlink(missing_ok=True)
@@ -456,6 +458,52 @@ class PveRequestTests(unittest.TestCase):
         self.assertEqual((seen['method'],seen['body']),('GET',None))
 
 class WiringTests(unittest.TestCase):
+    def test_cleanup_deletes_the_plan_of_every_closed_pr_unless_a_rerun_needs_it(self):
+        import yaml
+        job=yaml.safe_load((ROOT/'.github/workflows/apply.yml').read_text())['jobs']['cleanup']
+        # The condition reads two needs by name. Without apply in the list its result reads as empty (GitHub's
+        # documented rule) and the delete also runs after a failed apply; without check-conditions it never runs.
+        self.assertEqual(set(job['needs']),{'check-conditions','apply','trigger-ansible'})
+        condition=' '.join(job['if'].split())
+        # A status function is needed: without one a skipped apply job (unmerged, skip marker) skips the delete too.
+        self.assertTrue(condition.startswith('!cancelled() && '),condition)
+        for gate in ['always()','failure()','success()']:self.assertNotIn(gate,condition)
+        results=['success','failure','cancelled','skipped']
+        for event in ['pull_request','push','','workflow_dispatch']:
+            for check in results:
+                for apply in results:
+                    expression=(condition[len('!cancelled() && '):].replace('&&',' and ').replace('github.event_name',repr(event))
+                                .replace('needs.check-conditions.result',repr(check)).replace('needs.apply.result',repr(apply)))
+                    # Kept after a failed or cancelled check or apply: a re-run of that job may still download the plan.
+                    self.assertEqual(eval(expression,{'__builtins__':{}},{}),
+                                     event!='workflow_dispatch' and check=='success' and apply in('success','skipped'),(event,check,apply))
+
+    def test_runs_wait_in_line_and_a_newer_run_never_cancels_a_waiting_one(self):
+        import yaml
+        doc=yaml.safe_load((ROOT/'.github/workflows/apply.yml').read_text())
+        # Without queue: max GitHub keeps one waiting run per group and a newer run cancels it: a merge that waited
+        # behind a running apply was then never applied. Since every closed PR makes a run, that took only one more close.
+        self.assertEqual(doc['concurrency'],{'group':'terraform-apply','cancel-in-progress':False,'queue':'max'})
+        self.assertEqual([name for name,job in doc['jobs'].items() if 'concurrency' in job],[])
+
+    def test_trigger_is_pull_request_closed_and_only_dispatch_skips_the_saved_plan(self):
+        import yaml
+        text=(ROOT/'.github/workflows/apply.yml').read_text()
+        self.assertEqual(text.count('pull_request_target'),0)
+        doc=yaml.safe_load(text)
+        self.assertEqual(set(doc[True]),{'pull_request','workflow_dispatch'})
+        self.assertEqual(doc[True]['pull_request'],
+                         {'branches':['main'],'types':['closed'],'paths-ignore':['README.md','renovate.json']})
+        job=doc['jobs']['apply']
+        self.assertEqual(job['env']['EVENT_NAME'],'${{ github.event_name }}')
+        # Outside check-conditions every event test is "not a dispatch": an unknown event needs a saved plan.
+        conditions=[s['if'] for s in job['steps'] if 'github.event_name' in str(s.get('if',''))]+[doc['jobs']['cleanup']['if']]
+        self.assertEqual(len(conditions),5)
+        for condition in conditions:
+            self.assertEqual(re.findall(r"github\.event_name\s*(\S+)\s*'([^']*)'",condition),[('!=','workflow_dispatch')],condition)
+        run=next(s for s in job['steps'] if s.get('id')=='apply')['run']
+        self.assertEqual(re.findall(r'\$EVENT_NAME"\s*(\S+)\s*(\S+)\s*\]',run),[('!=','workflow_dispatch')])
+
     def test_only_one_mutating_job_and_download_failure_cannot_reach_it(self):
         import yaml
         doc=yaml.safe_load((ROOT/'.github/workflows/apply.yml').read_text())
@@ -475,11 +523,11 @@ class WiringTests(unittest.TestCase):
         self.assertLess(steps.index(download),steps.index(change))
         self.assertNotIn('if',change)
         self.assertFalse(any(x.get('continue-on-error') for x in steps))
-        for event in ['workflow_dispatch','pull_request_target']:
+        for event in ['workflow_dispatch','pull_request','push','']:
             for mode in ['normal','drain','destroy']:
                 expression=download['if'].replace('&&',' and ').replace('env.APPLY_MODE',repr(mode)).replace('github.event_name',repr(event))
                 # Downloaded exactly when the mutation step passes --saved-plan.
-                self.assertEqual(eval(expression,{'__builtins__':{}},{}),event=='pull_request_target' and mode!='destroy',(event,mode))
+                self.assertEqual(eval(expression,{'__builtins__':{}},{}),event!='workflow_dispatch' and mode!='destroy',(event,mode))
         # Artifacts of this public repo are downloadable by anyone, and a saved plan holds prior state.
         # An expression in run is pasted into the step script on the runner's disk, so secrets go through env.
         secret=re.compile(r'\$\{\{[^}]*\bsecrets\b',re.I)
@@ -501,10 +549,10 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(storage['id'],'apply-storage')
         self.assertLess(steps.index(change),steps.index(storage))
         self.assertEqual(storage['if'],download['if'])
-        for event in ['workflow_dispatch','pull_request_target']:
+        for event in ['workflow_dispatch','pull_request','push','']:
             for mode in ['normal','drain','destroy']:
                 expression=storage['if'].replace('&&',' and ').replace('env.APPLY_MODE',repr(mode)).replace('github.event_name',repr(event))
-                self.assertEqual(eval(expression,{'__builtins__':{}},{}),event=='pull_request_target' and mode!='destroy',(event,mode))
+                self.assertEqual(eval(expression,{'__builtins__':{}},{}),event!='workflow_dispatch' and mode!='destroy',(event,mode))
         self.assertNotIn('always()',doc['jobs']['trigger-ansible']['if'])
         self.assertEqual(job['outputs']['drained_nodes'], '${{ steps.apply.outputs.drained_nodes }}')
         dispatch=doc['jobs']['trigger-ansible']

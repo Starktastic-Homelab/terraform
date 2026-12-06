@@ -6,9 +6,40 @@ overview is `../CLAUDE.md`.
 
 ## What runs live
 
-- **Merging a PR into `main` is an apply** (`apply.yml`, `pull_request_target: closed`). It applies the
-  plan saved by the PR's `validate-and-plan.yml` run, which includes *all* drift, not just the diff.
+- **Merging a PR into `main` is an apply** (`apply.yml`, `pull_request: closed`; not `pull_request_target`,
+  which GitHub blocks on public repos by default since 2026-12-02). It applies the plan saved by the PR's
+  `validate-and-plan.yml` run, which includes *all* drift, not just the diff.
   Only `README.md`/`renovate.json` are path-ignored: docs-only PRs need `[skip ci]` in the PR title.
+- The skip marker goes in the PR title or body only, never in a commit message: GitHub may read a marker in a
+  commit message itself, and then no run exists at all.
+- Every PR into `main` that is closed makes an `apply.yml` run, unless it touches only the path-ignored files.
+  A PR closed unmerged ends without an apply; a PR closed with a merge conflict gets no run. Anything that is
+  not a dispatch and has no `true`/`false` merged flag fails `check-conditions`.
+- A PR closed unmerged runs its own branch's copy of `apply.yml`, so a PR that edits `apply.yml` runs that
+  edit when it is closed. `validate-and-plan.yml` already gives a branch the same trust on every push.
+- Outside destroy mode only a manual dispatch makes a fresh plan; every other event needs the saved plan.
+- A merged fork PR gets no secrets: it fails at the plan download (destroy mode: at `terraform init`, with the
+  lock held).
+- `cleanup` deletes `pr-<n>/` for every closed PR (merged, unmerged, skip marker, destroy mode). It keeps the
+  plan when `check-conditions` or the apply failed or was cancelled, so a re-run of the failed job can use it.
+  Re-run only if no apply has changed the state since the plan was saved. A stale plan fails after the lock
+  moved to `applying`: the VMs it would replace are shut down and started again, and the lock stays held.
+  In that case open a new PR and delete the old prefix by hand.
+- After reopening a closed PR, wait until the `apply.yml` run of the close has finished, then push once more
+  (or, if `main` has not moved, re-run the plan job) before merging: that run's `cleanup` deletes whatever
+  plan `pr-<n>/` holds when it runs.
+- All `apply.yml` runs share one concurrency group and wait in line (`queue: max`, up to 100 waiting): a
+  newer run does not cancel a waiting one. A run that only waits for the runner to do its `cleanup` holds
+  the group: the line waits behind it. A waiting apply of a merged PR (outside destroy mode) uses its saved
+  plan, which can be older than the applies ahead of it, and GitHub does not promise the order, so before
+  merging check that no `apply.yml` run is queued or in progress.
+- A saved plan is also stale when an apply wrote the state after the PR's last plan run, even if that apply
+  has finished by the time of the merge. Before merging, look at the `apply.yml` runs: if a merge or dispatch
+  run that applied something (a failed or cancelled one too; when unsure, count it) finished after that plan
+  run started, wait until no `apply.yml` run is queued or in progress, then push to the PR branch (Update
+  branch, or an empty commit) and read the new plan. A push plans the current `main`. A re-run of the plan
+  job plans the same commit as before: it is right only if `main` has not moved, because after another PR
+  was merged its plan can undo that PR's change and Terraform accepts it.
 - PR-body checkboxes (`.github/PULL_REQUEST_TEMPLATE.md`) pick drain or destroy mode (confirm box
   required). Destroy = `destroy -auto-approve` then `apply -auto-approve`: everything is recreated.
 - `workflow_dispatch` on `apply.yml` plans and applies that unreviewed plan (CSI wwn guard applies) and always
@@ -27,8 +58,8 @@ terraform fmt -check -recursive .
 terraform init -backend=false && terraform validate   # writes .terraform/ and an unignored lockfile
 python3 scripts/tests/test-rebuild-cohort.py          # temp copy, no backend, never applies; needs
                                                       # terraform (TERRAFORM=) + providers (COHORT_PLUGIN_DIR=)
-PYTHONPATH=<ansible@pinned-SHA>/scripts python3 scripts/tests/test-maintenance-workflow.py  # PyYAML
-python3 scripts/tests/test-storage-ci.py               # workflow wiring + step scripts under sh; PyYAML
+PYTHONPATH=<ansible@main>/scripts python3 scripts/tests/test-maintenance-workflow.py  # PyYAML
+python3 scripts/tests/test-storage-ci.py               # workflow wiring + step scripts under sh (check-conditions under bash); PyYAML
 python3 scripts/check-readme-images.py
 ```
 
