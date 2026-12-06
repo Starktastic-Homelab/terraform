@@ -28,11 +28,10 @@ overview is `../CLAUDE.md`.
 - After reopening a closed PR, wait until the `apply.yml` run of the close has finished, then push once more
   (or re-run the plan job) before merging: that run's `cleanup` deletes whatever plan `pr-<n>/` holds when it
   runs.
-- All `apply.yml` runs share one concurrency group, and a run that only waits for the runner to do its
-  `cleanup` holds it. While one run is open and a second waits, one more close, merge or dispatch cancels the
-  waiting one (GitHub's documented rule, not verified here). A cancelled run of a merged PR means the merge
-  was not applied; its plan is still in `pr-<n>/` and the re-run rule above applies. Before merging, check
-  that no `apply.yml` run is queued or in progress.
+- All `apply.yml` runs share one concurrency group and wait in line (`queue: max`, up to 100 waiting): a
+  newer run does not cancel a waiting one. A run that only waits for the runner to do its `cleanup` is in
+  the line too. A waiting apply uses a plan saved before the applies ahead of it, and GitHub does not
+  promise the order, so before merging check that no `apply.yml` run is queued or in progress.
 - PR-body checkboxes (`.github/PULL_REQUEST_TEMPLATE.md`) pick drain or destroy mode (confirm box
   required). Destroy = `destroy -auto-approve` then `apply -auto-approve`: everything is recreated.
 - `workflow_dispatch` on `apply.yml` plans and applies that unreviewed plan (CSI wwn guard applies) and always

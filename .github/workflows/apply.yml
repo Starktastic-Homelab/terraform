@@ -23,6 +23,8 @@ env:
 concurrency:
   group: terraform-apply
   cancel-in-progress: false
+  # Every run waits its turn. Without this GitHub keeps one waiting run and a newer one cancels it.
+  queue: max
 
 jobs:
   check-conditions:

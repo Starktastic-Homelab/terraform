@@ -478,6 +478,14 @@ class WiringTests(unittest.TestCase):
                     self.assertEqual(eval(expression,{'__builtins__':{}},{}),
                                      event!='workflow_dispatch' and check=='success' and apply in('success','skipped'),(event,check,apply))
 
+    def test_runs_wait_in_line_and_a_newer_run_never_cancels_a_waiting_one(self):
+        import yaml
+        doc=yaml.safe_load((ROOT/'.github/workflows/apply.yml').read_text())
+        # Without queue: max GitHub keeps one waiting run per group and a newer run cancels it: a merge that waited
+        # behind a running apply was then never applied. Since every closed PR makes a run, that took only one more close.
+        self.assertEqual(doc['concurrency'],{'group':'terraform-apply','cancel-in-progress':False,'queue':'max'})
+        self.assertEqual([name for name,job in doc['jobs'].items() if 'concurrency' in job],[])
+
     def test_trigger_is_pull_request_closed_and_only_dispatch_skips_the_saved_plan(self):
         import yaml
         text=(ROOT/'.github/workflows/apply.yml').read_text()
