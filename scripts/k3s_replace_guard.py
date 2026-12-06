@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Find k3s VM replaces, which maintenance_apply.py runs in drain mode even from a normal-mode apply (D41).
 
-Normal mode hard-stops the old VM, and after Retirement every worker carries staged retained volumes
+Normal mode hard-stops the old VM, and after Retirement retained volumes are always staged on a worker
 (ADR 0017): a hard stop skips their clean NodeUnstage, and Node retirement does not drain. So a plan that
 replaces a k3s VM cordons and drains every node first. Destroy mode never drains and is unchanged.
 

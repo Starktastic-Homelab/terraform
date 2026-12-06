@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import zipfile
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -43,7 +44,7 @@ class WorkflowTests(unittest.TestCase):
         self.env=patch.dict(os.environ,{'HOMELAB_RUNNER_INSTANCE':'runner','MAINTENANCE_OWNER':'terraform/test/1'})
         self.env.start();self.addCleanup(self.env.stop)
         self.commands=[];self.calls=[];self.fail=None
-        self.plan={'resource_changes':[]}
+        self.plan={'resource_changes':[]};self.state={'lineage':'L','serial':7}
         self.output=self.root/'output'
         self.output_env=patch.dict(os.environ,{'GITHUB_OUTPUT':str(self.output)})
         self.output_env.start();self.addCleanup(self.output_env.stop)
@@ -55,6 +56,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue((self.lock/'operation.json').exists())
         if self.fail and self.fail in ' '.join(args):raise subprocess.CalledProcessError(1,args)
         if args[:3]==['terraform','show','-json']:return subprocess.CompletedProcess(args,0,stdout=json.dumps(self.plan))
+        if args[:3]==['terraform','state','pull']:return subprocess.CompletedProcess(args,0,stdout=json.dumps(self.state))
         stdout=json.dumps({'items':[{'metadata':{'name':'worker','labels':{}}},
                                    {'metadata':{'name':'master','labels':{'node-role.kubernetes.io/control-plane':'true'}}},
                                    {'metadata':{'name':'held-worker','labels':{}},'spec':{'unschedulable':True}}]})
@@ -219,6 +221,27 @@ class WorkflowTests(unittest.TestCase):
         with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):execute('normal',True,self.lock,workdir='storage')
         self.assertFalse(any(cmd[0]=='kubectl' for cmd in self.commands))
         self.assertIn(('storage',['terraform','apply','plan.tfplan']),self.calls)
+
+    def zip_plan(self,serial):
+        # A saved plan is a zip whose tfstate entry is the state snapshot it was planned against.
+        with zipfile.ZipFile('plan.tfplan','w') as z:z.writestr('tfstate',json.dumps({'lineage':'L','serial':serial}))
+        Path('plan.exitcode').write_text('2')
+
+    def test_stale_saved_plan_refuses_before_the_drain(self):
+        self.zip_plan(6);self.plan=K3S_REPLACE
+        for mode in ['normal','drain']:
+            with self.subTest(mode=mode),patch('maintenance_apply.subprocess.run',side_effect=self.run_command):
+                self.commands=[]
+                with self.assertRaisesRegex(SystemExit,'saved plan is stale'):execute(mode,True,self.lock)
+                self.assertFalse(any(cmd[0]=='kubectl' or cmd[:2]==['terraform','apply'] for cmd in self.commands))
+                self.assertFalse((self.lock/'operation.json').exists())
+                self.assertFalse(self.output.exists())
+
+    def test_fresh_saved_plan_drains_and_applies(self):
+        self.zip_plan(7);self.plan=K3S_REPLACE
+        with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):execute('normal',True,self.lock)
+        self.assertLess(self.commands.index(['terraform','state','pull']),self.commands.index(['kubectl','get','nodes','-o','json']))
+        self.assert_drained_before_apply()
 
     def test_k3s_replace_with_api_down_keeps_the_lock(self):
         self.saved_plan();self.plan=K3S_REPLACE;self.fail='kubectl get nodes'
@@ -387,6 +410,8 @@ class K3sReplaceGuardTests(unittest.TestCase):
         vm(K3S_WORKER,['delete','create']),
         vm(K3S_MASTER,['create','delete']),
         vm('module.worker_nodes[1].proxmox_vm_qemu.vm',['update']),
+        vm('module.worker_nodes[2].proxmox_vm_qemu.vm',['delete']),
+        vm('module.worker_nodes[3].proxmox_vm_qemu.vm',['create']),
         vm('proxmox_vm_qemu.other',['delete','create']),
         {'address':'module.worker_nodes[0].null_resource.x','type':'null_resource','change':{'actions':['delete','create']}}]}
 
@@ -416,7 +441,7 @@ class GracefulShutdownTests(WorkflowTests):
     def setUp(self):
         super().setUp()
         self.api=[];self.api_fail=None;self.show=None;self.states={}
-        Path('plan.tfplan').write_bytes(b'fixture');Path('plan.exitcode').write_text('2');self.plan=PLAN
+        self.zip_plan(7);self.plan=PLAN
         for p in [patch('maintenance_apply.pve_request',side_effect=self.pve),patch('maintenance_apply.time.sleep')]:
             p.start();self.addCleanup(p.stop)
 
