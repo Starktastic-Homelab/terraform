@@ -26,13 +26,20 @@ overview is `../CLAUDE.md`.
   moved to `applying`: the VMs it would replace are shut down and started again, and the lock stays held.
   In that case open a new PR and delete the old prefix by hand.
 - After reopening a closed PR, wait until the `apply.yml` run of the close has finished, then push once more
-  (or re-run the plan job) before merging: that run's `cleanup` deletes whatever plan `pr-<n>/` holds when it
-  runs.
+  (or, if `main` has not moved, re-run the plan job) before merging: that run's `cleanup` deletes whatever
+  plan `pr-<n>/` holds when it runs.
 - All `apply.yml` runs share one concurrency group and wait in line (`queue: max`, up to 100 waiting): a
   newer run does not cancel a waiting one. A run that only waits for the runner to do its `cleanup` holds
   the group: the line waits behind it. A waiting apply of a merged PR (outside destroy mode) uses its saved
   plan, which can be older than the applies ahead of it, and GitHub does not promise the order, so before
   merging check that no `apply.yml` run is queued or in progress.
+- A saved plan is also stale when an apply wrote the state after the PR's last plan run, even if that apply
+  has finished by the time of the merge. Before merging, look at the `apply.yml` runs: if a merge or dispatch
+  run that applied something (a failed or cancelled one too; when unsure, count it) finished after that plan
+  run started, wait until no `apply.yml` run is queued or in progress, then push to the PR branch (Update
+  branch, or an empty commit) and read the new plan. A push plans the current `main`. A re-run of the plan
+  job plans the same commit as before: it is right only if `main` has not moved, because after another PR
+  was merged its plan can undo that PR's change and Terraform accepts it.
 - PR-body checkboxes (`.github/PULL_REQUEST_TEMPLATE.md`) pick drain or destroy mode (confirm box
   required). Destroy = `destroy -auto-approve` then `apply -auto-approve`: everything is recreated.
 - `workflow_dispatch` on `apply.yml` plans and applies that unreviewed plan (CSI wwn guard applies) and always
