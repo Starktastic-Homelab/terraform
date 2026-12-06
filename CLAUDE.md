@@ -29,9 +29,10 @@ overview is `../CLAUDE.md`.
   (or re-run the plan job) before merging: that run's `cleanup` deletes whatever plan `pr-<n>/` holds when it
   runs.
 - All `apply.yml` runs share one concurrency group and wait in line (`queue: max`, up to 100 waiting): a
-  newer run does not cancel a waiting one. A run that only waits for the runner to do its `cleanup` is in
-  the line too. A waiting apply uses a plan saved before the applies ahead of it, and GitHub does not
-  promise the order, so before merging check that no `apply.yml` run is queued or in progress.
+  newer run does not cancel a waiting one. A run that only waits for the runner to do its `cleanup` holds
+  the group: the line waits behind it. A waiting apply of a merged PR (outside destroy mode) uses its saved
+  plan, which can be older than the applies ahead of it, and GitHub does not promise the order, so before
+  merging check that no `apply.yml` run is queued or in progress.
 - PR-body checkboxes (`.github/PULL_REQUEST_TEMPLATE.md`) pick drain or destroy mode (confirm box
   required). Destroy = `destroy -auto-approve` then `apply -auto-approve`: everything is recreated.
 - `workflow_dispatch` on `apply.yml` plans and applies that unreviewed plan (CSI wwn guard applies) and always
