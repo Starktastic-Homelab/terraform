@@ -681,7 +681,7 @@ class WiringTests(unittest.TestCase):
         import yaml
         jobs=yaml.safe_load((ROOT/'.github/workflows/validate-and-plan.yml').read_text())['jobs']['validate-and-plan']
         script=next(x for x in jobs['steps'] if x.get('name')=='Create Terraform plan')['run']
-        guard=script.index('python3 scripts/k3s_replace_guard.py < plan.json | tee -a plan.log')
+        guard=script.index('python3 scripts/k3s_replace_guard.py < plan.json >> plan.log')
         self.assertLess(script.index('terraform show -json plan.tfplan > plan.json'),guard)
         self.assertLess(guard,script.rindex('base64 plan.log > plan.log.b64'))
         # plan.json holds prior state (cloud-init secrets) on a persistent self-hosted workspace.
@@ -693,6 +693,10 @@ class WiringTests(unittest.TestCase):
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertIn(expect,log)
                 self.assertFalse((Path(tmp)/'plan.json').exists())
+        # No pipe into tee: a guard crash must fail the step, not leave a comment without the D41 line.
+        with tempfile.TemporaryDirectory() as tmp:
+            result,_,log=CsiWwnGuardTests.run_plan_step(self,Path(tmp),{'resource_changes':[{'address':K3S_WORKER,'type':'proxmox_vm_qemu'}]},2)
+            self.assertNotEqual(result.returncode,0)
 
     def test_lock_helper_comes_from_ansible_main(self):
         # Same helper as ansible's deploy/storage workflows: ansible main, never this run's or a feature branch's copy.
