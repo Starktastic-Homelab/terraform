@@ -12,6 +12,7 @@ import urllib.request
 import check_clone_source
 from maintenance_lock import acquire, verify, release, advance
 from csi_wwn_guard import acknowledged, scsi_updates, message
+from k3s_replace_guard import k3s_replacements
 
 
 def pve_request(method, path, data=None):
@@ -159,6 +160,12 @@ def execute(mode, saved_plan, root=Path('/maintenance'), workdir=None):
                     release(root, owner, nonce)
                     raise SystemExit(f'Refusing apply: clone source {vmid} is missing, not a template, misnamed or'
                                      ' unreadable, or the plan lacks its template VMID, template name or virtio0 root disk')
+            # shortcut: drains on any k3s replace without reading VolumeAttachments; after Retirement retained volumes are
+            # always staged. Read node-manual VolumeAttachments if that ever stops holding.
+            replaces = k3s_replacements(plan) if mode == 'normal' and not workdir else []
+            if replaces:
+                print('::notice::k3s VM replace: draining first (D41): ' + ', '.join(replaces), flush=True)
+                mode = 'drain'  # the lock keeps its terraform-normal name
         if mode == 'drain':
             nodes = json.loads(run('kubectl', 'get', 'nodes', '-o', 'json', capture=True).stdout)['items']
             workers = []; masters = []

@@ -90,6 +90,15 @@ take `lun` (slot `scsiN`) and the wwn from each VolumeAttachment's
 `status.attachmentMetadata.DevicePath`, run `qm set <vmid> --scsiN '<same
 line>,wwn=<wwn>'`, then `qm reboot` the workers one at a time.
 
+A k3s VM replace drains first (D41). Right after the wwn check, from the same parsed plan,
+`maintenance_apply.py` switches a normal-mode apply to drain when the plan replaces any
+`module.master_nodes[*]` or `module.worker_nodes[*]` VM (`scripts/k3s_replace_guard.py`), PR merge and
+dispatch alike; the lock keeps its `terraform-normal` name and `drained_nodes` is sent as in drain mode.
+After Retirement every worker carries staged retained volumes, and normal mode would hard-stop it. The
+storage root (`--chdir`) never drains, a delete-only change does not switch, and destroy mode never
+drains. If the Kubernetes API is down, `kubectl get nodes` fails before any Terraform mutation and the
+lock is kept, as for every failed drain. The PR plan comment prints the replaced VMs on a `NOTICE:` line.
+
 It does not protect worker-owned disks from deletion: retained CSI images must be allocated
 under a separate reserved Proxmox owner ID outside this cluster's Terraform
 state. The NAS export, Proxmox storage registration, CSI credentials and retained
