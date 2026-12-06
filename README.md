@@ -78,14 +78,16 @@ to an S3 bucket under `pr-<n>/` instead of a workflow artifact that anyone could
 | Mode | Selected by | What runs |
 |---|---|---|
 | normal | nothing ticked | The saved plan |
-| drain | the drain box and the confirm box | Cordon every node, drain the workers and then the control plane, then the saved plan |
+| drain | the drain box and the confirm box, or a plan that replaces a k3s VM (also from a dispatch) | Cordon every node, drain the workers and then the control plane, then the saved plan |
 | destroy | the destroy box and the confirm box | `terraform destroy`, then a fresh `terraform apply` with no saved plan |
 
 Ticking drain or destroy without the confirm box fails the run, and so does ticking both. A skip pattern
 such as `[skip ci]` in the pull request title or body ends the run without an apply. Keep the marker out
 of commit messages: `check-conditions` reads the last one too, but GitHub may then start no run at all.
 Drain mode cordons everything first because draining one node at a time made the evicted pods pile onto
-the next node to be drained.
+the next node to be drained. A plan that replaces a k3s VM drains even with no box ticked, because a hard
+stop would cut the retained volumes staged on that worker; the plan comment says so before the merge.
+Destroy mode never drains.
 
 **The apply holds a lock.** The `apply` job runs `scripts/maintenance_apply.py` on the self-hosted runner
 with the runner's `/var/lib/homelab-maintenance` directory mounted. The lock helper comes from the

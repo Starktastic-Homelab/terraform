@@ -42,8 +42,10 @@ overview is `../CLAUDE.md`.
   was merged its plan can undo that PR's change and Terraform accepts it.
 - PR-body checkboxes (`.github/PULL_REQUEST_TEMPLATE.md`) pick drain or destroy mode (confirm box
   required). Destroy = `destroy -auto-approve` then `apply -auto-approve`: everything is recreated.
+  A plan that replaces a k3s VM runs as drain without the box, also from a dispatch (D41,
+  `scripts/k3s_replace_guard.py`; the plan comment says so). Destroy mode never drains.
 - `workflow_dispatch` on `apply.yml` plans and applies that unreviewed plan (CSI wwn guard applies) and always
-  dispatches Ansible. Packer's `packer-build-<run>` PRs are normal applies that replace every VM.
+  dispatches Ansible. Packer's `packer-build-<run>` PRs replace every VM, so they drain first (D41).
 - **A PR may change one root**: the plan fails when both the k3s root and `storage/` plan changes. `storage/`
   applies from its own saved plan (S3 `pr-<n>/storage/`) in normal mode only, after the k3s step, through
   `maintenance_apply.py --chdir storage` under the same lock; never on dispatch or in destroy mode, and it never
@@ -97,6 +99,8 @@ next. Never commit `.terraform/`, `.terraform.lock.hcl` or `*.tfplan`.
 - Drain cordons every node, then drains workers before masters with `--disable-eviction`; one-at-a-time
   draining caused a rescheduling storm and lost etcd leadership
   (`docs/superpowers/specs/2026-09-01-k3s-drain-rescheduling-design.md`). Ansible uncordons (#228).
+  A normal-mode apply switches to drain when the plan replaces a k3s VM (D41: retained volumes are always
+  staged on a worker, and a hard stop skips their unstage), so it needs the Kubernetes API.
 - `telmate/proxmox` is pinned to `3.0.2-rc10`; re-run the cohort test on any bump. `power_state =
   "running"` stops perpetual drift (#197), `start_at_node_boot` replaced `onboot` (#99), GPU VFs keep
   `pcie = false` (enabling it was reverted, #182).
