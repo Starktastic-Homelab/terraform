@@ -1,13 +1,25 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
+  "prBodyNotes": [
+    "**Merging applies this PR's saved plan** (`apply.yml` on merge to `main`; if anything changed it then sends `infrastructure-changed` to ansible, which deploys). Before merging, read the plan comment for the final head commit. Do not push to this branch by hand: Renovate stops rebasing a branch someone else pushed to, and the required checks need it up to date. To refresh it, use the rebase option at the end of this description."
+  ],
   "packageRules": [
+    {
+      "description": "Every other non-major update in one PR: one merge, one apply. bpg and terraform keep their own groups below.",
+      "matchPackageNames": ["!bpg/proxmox", "!hashicorp/terraform"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "terraform tooling"
+    },
     {
       "description": "One PR for both roots, never automerged: a bpg bump changes how the imported k3s VMs are read (ADR 0017 D50).",
       "matchDatasources": ["terraform-provider"],
       "matchPackageNames": ["bpg/proxmox"],
       "groupName": "bpg/proxmox",
-      "automerge": false
+      "automerge": false,
+      "prBodyNotes": [
+        "**bpg/proxmox reads the imported k3s VMs and the storage VM** (ADR 0017 D50). Before merging, check this version's release notes against the ADR 0017 lab findings, and expect a plan with no VM changes: anything else needs a closer look first. Then, as the last commit and the only hand push, add this version to the reviewed-versions comment above `version` in `storage/providers.tf`. After that push, do not use the rebase option (it would drop that commit); merge once the plan comment for that head is back."
+      ]
     },
     {
       "description": "The plan image and the setup-terraform pins move together: terraform refuses a saved plan made by another version.",
