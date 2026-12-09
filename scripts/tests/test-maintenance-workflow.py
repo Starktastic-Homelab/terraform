@@ -33,6 +33,7 @@ VARS={'base_vm_name':{'value':BASE}}
 K3S_WORKER='module.worker_nodes[0].proxmox_virtual_environment_vm.vm'
 K3S_WORKER1='module.worker_nodes[1].proxmox_virtual_environment_vm.vm'
 K3S_MASTER='module.master_nodes[0].proxmox_virtual_environment_vm.vm'
+CANARY='module.canary.proxmox_virtual_environment_vm.vm'
 K3S_REPLACE={'resource_changes':[vm(K3S_WORKER,['delete','create'])],'variables':VARS}
 DRAIN=['--ignore-daemonsets','--delete-emptydir-data','--disable-eviction','--timeout=120s']
 
@@ -319,6 +320,18 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse((self.lock/'operation.json').exists())
         self.assertFalse(self.output.exists())
 
+    def test_canary_create_checks_901_and_does_not_drain(self):
+        # PR B's apply (D50(h)): a create, not a replace, so no drain; the clone check still names the template.
+        self.saved_plan()
+        self.plan={'resource_changes':[vm(CANARY,['create']),{'address':'module.canary.terraform_data.generation',
+                   'type':'terraform_data','name':'generation','change':{'actions':['create'],'before':None,'after':{}}}],'variables':VARS}
+        with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):execute('normal',True,self.lock)
+        self.clone.assert_called_once_with(901,name=BASE)
+        self.assertFalse(any(cmd[0]=='kubectl' for cmd in self.commands))
+        self.assertIn(['terraform','apply','plan.tfplan'],self.commands)
+        output=dict(line.split('=',1) for line in self.output.read_text().splitlines())
+        self.assertEqual((output['has_changes'],json.loads(output['drained_nodes'])),('true',[]))
+
     def test_k3s_clone_refusal_releases_lock_before_drain(self):
         self.saved_plan();self.plan=self.k3s_creates();self.clone.return_value=1
         self.assert_refused_before_drain('clone source 901')
@@ -398,6 +411,7 @@ class K3sReplaceGuardTests(unittest.TestCase):
         vm(K3S_WORKER1,['update']),
         vm('module.worker_nodes[2].proxmox_virtual_environment_vm.vm',['delete']),
         vm('module.worker_nodes[3].proxmox_virtual_environment_vm.vm',['create']),
+        vm(CANARY,['create']),vm(CANARY,['delete','create']),
         vm('proxmox_vm_qemu.other',['delete','create']),
         {'address':'module.worker_nodes[0].null_resource.x','type':'null_resource','change':{'actions':['delete','create']}},
         {'address':'module.worker_nodes[0].terraform_data.generation','type':'terraform_data','change':{'actions':['delete','create']}},

@@ -33,6 +33,9 @@ NODES = [MASTER, *WORKERS]
 VMIDS = {MASTER: 200, WORKERS[0]: 201, WORKERS[1]: 202}
 MODULE = {node: node.rsplit('.', 2)[0] for node in NODES}
 GENERATION = {node: MODULE[node] + '.terraform_data.generation' for node in NODES}
+# D50(h): created by PR B, never started, deleted by PR C; it is not in the post-PR-A state.
+CANARY = 'module.canary.%s.vm' % VM_TYPE
+CANARY_GENERATION = 'module.canary.terraform_data.generation'
 BPG_PROVIDER = 'provider["registry.terraform.io/bpg/proxmox"]'
 DATA_PROVIDER = 'provider["terraform.io/builtin/terraform"]'
 NEW_IMAGE = '-var=base_vm_name=new-template'
@@ -138,7 +141,8 @@ class Cohort(unittest.TestCase):
 
     def plan(self, state, *args):
         self.state_file.write_text(json.dumps(state))
-        run(self.root, 'plan', '-refresh=false', '-input=false', '-no-color', '-out=case.tfplan', *args)
+        stdout = run(self.root, 'plan', '-refresh=false', '-input=false', '-no-color', '-out=case.tfplan', *args).stdout
+        self.summary = next((line for line in stdout.splitlines() if line.startswith(('Plan:', 'No changes.'))), None)
         return json.loads(run(self.root, 'show', '-json', 'case.tfplan').stdout)
 
     def seed_state(self, disk_size=None):
@@ -185,7 +189,7 @@ class Cohort(unittest.TestCase):
             self.assertIn(got.get(node), (['no-op'], ['update']), node)
             self.assertLessEqual(set(changed_keys(change(document, node))), ALLOWED_KEYS, node)
             self.assertEqual(got.get(GENERATION[node]), ['create'], node)
-        self.assertEqual(len(got), 6, got)
+        self.assertEqual(len(got), 8, got)  # and the canary's two creates
         # No import block is left, so the gate passes every plan untouched (D50(j)).
         self.assertEqual(adoption_violations(document, str(self.root)), [])
 
@@ -194,10 +198,43 @@ class Cohort(unittest.TestCase):
         document = self.plan(self.seed_state(disk_size=95))
         self.assertIn('disk', changed_keys(change(document, MASTER)))
 
-    def test_post_adoption_plans_no_changes(self):
-        # What drift.yml sees after PR A's apply.
+    def test_post_adoption_plan_adds_only_the_canary(self):
+        # PR B's plan comment: the state PR A's apply wrote plus this config (D50(h)).
+        from adoption_gate import adoption_violations
+        from k3s_replace_guard import k3s_replacements
         document = self.plan(self.post_adoption_state())
-        self.assertEqual({tuple(a) for a in actions(document).values()}, {('no-op',)}, actions(document))
+        expected = {**{a: ['no-op'] for node in NODES for a in (node, GENERATION[node])},
+                    CANARY: ['create'], CANARY_GENERATION: ['create']}
+        self.assertEqual(actions(document), expected)
+        self.assertEqual(self.summary, 'Plan: 2 to add, 0 to change, 0 to destroy.')
+        print('\n  canary plan: ' + self.summary, file=sys.stderr)
+        self.assertEqual(adoption_violations(document, str(self.root)), [])
+        self.assertEqual(k3s_replacements(document), [])
+
+    def test_canary_is_a_stopped_worker_clone(self):
+        document = self.plan(self.post_adoption_state(), NEW_IMAGE)  # worker 0's planned create, for comparison
+        canary, worker = change(document, CANARY)['after'], change(document, WORKERS[0])['after']
+        self.assertEqual((canary['vm_id'], canary['name'], canary['tags']), (299, 'k3s-canary', ['canary']))
+        self.assertIs(canary['started'], False)
+        self.assertIs(canary['on_boot'], False)
+        self.assertEqual(canary['clone'][0]['vm_id'], 901)
+        self.assertEqual([(n['bridge'], n['queues']) for n in canary['network_device']],
+                         [('vmbr0', 6), ('vmbr1', 6), ('vmbr2', 6)])
+        self.assertEqual([(c['ipv4'][0]['address'], c['ipv4'][0].get('gateway')) for c in canary['initialization'][0]['ip_config']],
+                         [('10.9.9.59/24', None), ('10.9.8.59/24', '10.9.8.1'), ('10.99.2.29/24', None)])
+        self.assertEqual(canary['hostpci'][0]['mapping'], 'k3s-worker-gpus')
+        # Everything else is the worker's (U9 reads the real worker shape).
+        differ = {k for k in set(canary) | set(worker) if canary.get(k) != worker.get(k)}
+        self.assertEqual(differ, {'vm_id', 'name', 'tags', 'started', 'on_boot', 'initialization'})
+        strip = lambda vm: {**vm['initialization'][0], 'ip_config': None}
+        self.assertEqual(strip(canary), strip(worker))
+
+    def test_master_replace_does_not_touch_the_canary(self):
+        plain = change(self.plan(self.post_adoption_state()), CANARY_GENERATION)
+        replaced = change(self.plan(self.post_adoption_state(), '-replace=' + MASTER), CANARY_GENERATION)
+        # Known and unchanged while the master's incarnation is unknown: a canary in state would stay no-op.
+        self.assertFalse(replaced['after_unknown'].get('input'))
+        self.assertEqual(replaced['after']['input'], plain['after']['input'])
 
     def test_new_image_replaces_all(self):
         document = self.plan(self.post_adoption_state(), NEW_IMAGE)

@@ -97,6 +97,10 @@ next. Never commit `.terraform/`, `.terraform.lock.hcl` or `*.tfplan`.
   `timeout_stop_vm` and `purge_on_destroy` (plan check, and `maintenance_apply.py` before the lock moves), and
   refuses every other plan while a root `import` block is left over. An imported VM drifts on every attribute;
   a rebuilt one only on its configured blocks.
+- `canary.tf` (ADR 0017 D50(h)): VM 299 `k3s-canary`, a bpg clone of 901 in the full worker shape (GPU mapping,
+  three NICs on .59/.59/.29), tag `canary` only (outside ansible's groups), never started and no `onboot`. It
+  takes no control-plane incarnation, so a master replace leaves it; a new image or nonce bump re-clones it. It
+  exists for one read-only `qm config` check; PR C removes it.
 - Maintenance lock (`docs/storage-safe-maintenance.md`): failed runs keep the lock. Never
   clear it on a timer or rerun apply to take it over; if only the dispatch failed, retry it with its
   original payload. No targeted production applies.
