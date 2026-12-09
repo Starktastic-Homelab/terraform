@@ -1,153 +1,249 @@
 #!/usr/bin/env python3
-"""Real provider planning, synthetic local state, closed endpoint; never apply.
+"""Real provider planning of the k3s root on bpg/proxmox, synthetic local state, closed endpoint; never apply.
 
-Terraform provider mocks omit SDK ForceNew planning, so this test uses the pinned
-provider with refresh and its API permission probe disabled in a temporary copy (tf_offline.py).
-Production backend/provider configuration and state are never used or modified.
+Terraform provider mocks omit SDK ForceNew planning, so this test uses the pinned providers with refresh off in a
+temporary copy (tf_offline.py) without imports.tf. Production backend/provider configuration and state are never used.
+
+The adoption state is seeded from fixtures/k3s-bpg-import-state.json (what bpg import + Read writes for VMs
+200-202, derived from the live capture and bpg source, never from this module), so a module that does not mirror the
+live VMs shows up as a planned change. The post-adoption states are built from the adoption plan.
 """
-import copy
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import unittest
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tf_offline import ENV, TERRAFORM, prepare  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-MASTER = 'module.master_nodes[0].proxmox_vm_qemu.vm'
-WORKERS = [f'module.worker_nodes[{i}].proxmox_vm_qemu.vm' for i in range(2)]
+SEED = json.loads((Path(__file__).resolve().parent / 'fixtures/k3s-bpg-import-state.json').read_text())['rows']
+VM_TYPE = 'proxmox_virtual_environment_vm'
+MASTER = 'module.master_nodes[0].%s.vm' % VM_TYPE
+WORKERS = ['module.worker_nodes[%d].%s.vm' % (i, VM_TYPE) for i in range(2)]
 NODES = [MASTER, *WORKERS]
-OLD = '00000000-0000-4000-8000-000000000001'
-NEW = '00000000-0000-4000-8000-000000000002'
+VMIDS = {MASTER: 200, WORKERS[0]: 201, WORKERS[1]: 202}
+MODULE = {node: node.rsplit('.', 2)[0] for node in NODES}
+GENERATION = {node: MODULE[node] + '.terraform_data.generation' for node in NODES}
+TELMATE = {node: MODULE[node] + '.proxmox_vm_qemu.vm' for node in NODES}
+BPG_PROVIDER = 'provider["registry.terraform.io/bpg/proxmox"]'
+TELMATE_PROVIDER = 'provider["registry.terraform.io/telmate/proxmox"]'
+DATA_PROVIDER = 'provider["terraform.io/builtin/terraform"]'
+NEW_IMAGE = '-var=base_vm_name=new-template'
+NEW_MAC = 'BC:24:11:00:00:02'
+FLAG_OFF = '-var=rebuild_workers_with_control_plane=false'
+# telmate has no env var for its permission probe, which would call the closed endpoint. PR B deletes this override.
+OVERRIDE = 'provider "telmate" {\n  pm_minimum_permission_check = false\n}\n'
+INDEX0 = dict(type='index', value=dict(value=0, type='number'))
+PASSWORD = [dict(type='get_attr', value='initialization'), INDEX0, dict(type='get_attr', value='user_account'), INDEX0,
+            dict(type='get_attr', value='password')]
 
 
 def run(root, *args, success=True):
     result = subprocess.run([TERRAFORM, '-chdir=' + str(root), *args], env=ENV,
-                            capture_output=True, text=True, timeout=120)
+                            capture_output=True, text=True, timeout=300)
     if success and result.returncode:
         raise AssertionError(result.stdout + result.stderr)
     return result
 
 
-def plan(root, *args):
-    run(root, 'plan', '-refresh=false', '-input=false', '-no-color', '-out=case.tfplan', *args)
-    return json.loads(run(root, 'show', '-json', 'case.tfplan').stdout)
+def seeded_attributes(vmid):
+    """Nested state attributes from the seed rows (paths like initialization[0].ip_config[1].ipv4[0].address)."""
+    attributes = {}
+    for row in (r for r in SEED if r['vm'] == 'vm%d' % vmid):
+        tokens = re.findall(r'([a-z0-9_]+)(?:\[(\d+)\])?', row['path'])
+        current = attributes
+        for position, (name, index) in enumerate(tokens):
+            if not index:
+                assert position == len(tokens) - 1, row['path']
+                current[name] = json.loads(row['value'])
+                continue
+            items = current.setdefault(name, [])
+            while len(items) <= int(index):
+                items.append({})
+            current = items[int(index)]
+    assert attributes, 'no seed rows for VM %d' % vmid
+    return attributes
 
 
-def state_from_plan(document):
-    resources = []
-    for module in document['planned_values']['root_module']['child_modules']:
-        for resource in module['resources']:
-            assert resource['type'] == 'proxmox_vm_qemu'
-            attributes = resource['values']
-            attributes['unused_disk'] = []
-            attributes['id'] = 'offline/qemu/' + str(attributes['vmid'])
-            attributes['smbios'] = [dict(uuid=OLD, family='', manufacturer='', product='',
-                                         serial='', sku='', version='')]
-            if resource['address'] in WORKERS:
-                attributes['force_recreate_on_change_of'] = json.dumps([OLD], separators=(',', ':'))
-            resources.append(dict(module=module['address'], mode='managed', type=resource['type'],
-                                  name=resource['name'], provider='provider["registry.terraform.io/telmate/proxmox"]',
-                                  instances=[dict(schema_version=resource['schema_version'], attributes=attributes,
-                                                  sensitive_attributes=[[{'type': 'get_attr', 'value': key}]
-                                                                        for key in ('sshkeys', 'cipassword', 'ssh_private_key')])]))
-    return dict(version=4, serial=1, lineage=str(uuid.uuid4()), outputs={}, resources=resources)
+def resource(address, provider, attributes, schema_version, sensitive=()):
+    module, kind, name = address.rsplit('.', 2)
+    return dict(module=module, mode='managed', type=kind, name=name, provider=provider,
+                instances=[dict(schema_version=schema_version, attributes=attributes,
+                                sensitive_attributes=[list(path) for path in sensitive])])
 
 
-def attributes(state, address):
+def sensitive_paths(tree, path=()):
+    """State sensitive_attributes paths from a plan's after_sensitive tree, as an apply records them."""
+    if tree is True:
+        return [list(path)]
+    steps = (tree.items() if isinstance(tree, dict) else enumerate(tree) if isinstance(tree, list) else ())
+    return [found for key, value in steps for found in sensitive_paths(value, path + (
+        dict(type='get_attr', value=key) if isinstance(key, str) else dict(type='index', value=dict(value=key, type='number')),))]
+
+
+def find(state, address):
     return next(r['instances'][0]['attributes'] for r in state['resources']
                 if r['module'] + '.' + r['type'] + '.' + r['name'] == address)
 
 
-def main():
-    with tempfile.TemporaryDirectory(prefix='terraform-cohort-') as directory:
-        root = Path(directory)
-        # telmate has no env var for its permission probe, which would call the closed endpoint.
-        prepare(ROOT, root, os.environ.get('COHORT_PLUGIN_DIR'),
-                'provider "proxmox" {\n  pm_minimum_permission_check = false\n}\n')
-        fixture = dict(base_vm_name='offline-template', master_count=1, worker_count=2,
-                       master_cores=2, master_memory=2048, worker_cores=2, worker_memory=2048,
-                       network_interfaces=[dict(bridge='offline', base_cidr='192.0.2.0/24', start_offset=10)],
-                       ssh_pub_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA offline-fixture')
-        (root / 'fixture.auto.tfvars.json').write_text(json.dumps(fixture))
-        enabled = '-var=rebuild_workers_with_control_plane=true'
-        state = state_from_plan(plan(root, enabled))
-        state_file = root / 'terraform.tfstate'
-        state_file.write_text(json.dumps(state))
-        # Normalize SDK optional nested defaults using a plan, never an apply.
-        normalized = plan(root, enabled)
-        for change in normalized['resource_changes']:
-            attributes(state, change['address']).update(change['change']['after'])
-            attributes(state, change['address'])['unused_disk'] = []
+def actions(document):
+    return {r['address']: r['change']['actions'] for r in document['resource_changes']}
 
-        def check(name, sample, expected, *options):
-            state_file.write_text(json.dumps(sample))
-            document = plan(root, *options)
-            actual = {r['address']: r['change']['actions'] for r in document['resource_changes']}
-            changed = {r['address']: [k for k, v in (r['change']['after'] or {}).items()
-                                      if v != (r['change']['before'] or {}).get(k)]
-                       for r in document['resource_changes']}
-            assert actual == expected, f'{name}: expected {expected}, got {actual}; changed fields: {changed}'
-            print(name + ': passed', flush=True)
-            return document
 
-        noop = {node: ['no-op'] for node in NODES}
-        check('unchanged', state, noop, enabled)
-        check('master in-place update', state, dict(noop, **{MASTER: ['update']}), enabled, '-var=master_memory=4096')
-        check('worker in-place update', state, dict(noop, **{node: ['update'] for node in WORKERS}),
-              enabled, '-var=worker_memory=4096')
-        check('replace master', state, {node: ['delete', 'create'] for node in NODES}, enabled, '-replace=' + MASTER)
-        check('replace one worker', state, dict(noop, **{WORKERS[0]: ['delete', 'create']}), enabled, '-replace=' + WORKERS[0])
-        check('Packer image change', state, {node: ['delete', 'create'] for node in NODES}, enabled, '-var=base_vm_name=new-template')
-        def unset_as_zero(nics):
-            # The SDK re-plans unset optional fields of the whole list as zero values (None -> '' / 0).
-            return [{k: v or None for k, v in nic.items()} for nic in nics]
+def change(document, address):
+    return next(r['change'] for r in document['resource_changes'] if r['address'] == address)
 
-        storage_nic = '-var=storage_nic={bridge="offline2",base_cidr="198.51.100.0/24",start_offset=21}'
-        document = check('storage NIC alone updates workers in place', state,
-                         dict(noop, **{w: ['update'] for w in WORKERS}), enabled, storage_nic)
-        for change in (c for c in document['resource_changes'] if c['address'] in WORKERS):
-            index = WORKERS.index(change['address'])
-            before, after = change['change']['before'], change['change']['after']
-            # The fixture has one interface, so the storage NIC is net1/ipconfig1 here (net2 in production).
-            assert after['network'][-1]['bridge'] == 'offline2', after['network']
-            assert unset_as_zero(after['network'][:-1]) == unset_as_zero(before['network']), (before['network'], after['network'])
-            assert after['ipconfig1'] == f'ip=198.51.100.{21 + index}/24', after['ipconfig1']
-        check('storage NIC folded into an image change', state, {node: ['delete', 'create'] for node in NODES},
-              enabled, storage_nic, '-var=base_vm_name=new-template')
 
-        interrupted = copy.deepcopy(state)
-        attributes(interrupted, MASTER)['smbios'][0]['uuid'] = NEW
-        check('retry after master replacement', interrupted,
-              dict(noop, **{node: ['delete', 'create'] for node in WORKERS}), enabled)
-        attributes(interrupted, WORKERS[0])['force_recreate_on_change_of'] = json.dumps([NEW], separators=(',', ':'))
-        check('retry after one worker replacement', interrupted,
-              dict(noop, **{WORKERS[1]: ['delete', 'create']}), enabled)
+def module_declares_bpg_vm():
+    text = '\n'.join(p.read_text() for p in (ROOT / 'modules/vm').glob('*.tf'))
+    return re.search(r'^\s*resource\s+"%s"\s+"vm"' % VM_TYPE, text, re.M) is not None
 
-        legacy = copy.deepcopy(state)
-        for node in WORKERS:
-            attributes(legacy, node)['force_recreate_on_change_of'] = None
-        check('disabled by source default', legacy, noop)
-        check('first activation replaces workers', legacy,
-              dict(noop, **{node: ['delete', 'create'] for node in WORKERS}), enabled)
-        enrolled = copy.deepcopy(legacy)
+
+class Cohort(unittest.TestCase):
+    root = None
+
+    def setUp(self):
+        # Each case fails for the reason that matters, before any terraform run against a telmate module.
+        self.assertTrue(module_declares_bpg_vm(),
+                        'modules/vm declares no resource "%s" "vm": the k3s root is still on telmate' % VM_TYPE)
+        if Cohort.root is None:
+            Cohort.setup_root()
+
+    @classmethod
+    def setup_root(cls):
+        cls.tmp = tempfile.TemporaryDirectory(prefix='terraform-cohort-')
+        root = Path(cls.tmp.name)
+        prepare(ROOT, root, os.environ.get('COHORT_PLUGIN_DIR'), OVERRIDE, exclude=('imports.tf',))
+        # The real tfvars, so the seeded live state is compared with the production configuration.
+        shutil.copy(ROOT / 'terraform.tfvars', root / 'terraform.tfvars')
+        builds = json.loads((ROOT / 'packer-manifest.json').read_text())['builds']
+        keys = seeded_attributes(200)['initialization'][0]['user_account'][0]['keys']
+        (root / 'fixture.auto.tfvars.json').write_text(json.dumps(dict(
+            base_vm_name=[b for b in builds if b['name'] == 'k3s'][-1]['custom_data']['vm_name'], ssh_pub_keys=keys)))
+        schemas = json.loads(run(root, 'providers', 'schema', '-json').stdout)['provider_schemas']
+        cls.versions = {kind: schemas[provider]['resource_schemas'][kind]['version'] for provider, kind in
+                        [('registry.terraform.io/bpg/proxmox', VM_TYPE),
+                         ('registry.terraform.io/telmate/proxmox', 'proxmox_vm_qemu')]}
+        cls.state_file = root / 'terraform.tfstate'
+        Cohort.root = root
+
+    @classmethod
+    def tearDownClass(cls):
+        if Cohort.root is not None:
+            cls.tmp.cleanup()
+            Cohort.root = None
+
+    def plan(self, state, *args):
+        self.state_file.write_text(json.dumps(state))
+        run(self.root, 'plan', '-refresh=false', '-input=false', '-no-color', '-out=case.tfplan', *args)
+        return json.loads(run(self.root, 'show', '-json', 'case.tfplan').stdout)
+
+    def adoption_state(self, disk_size=None):
+        """The three telmate VMs (identity only) plus the three bpg VMs as import would write them; no terraform_data."""
+        resources = []
         for node in NODES:
-            attributes(enrolled, node)['pool'] = 'offline-csi'
-        document = check('pool removal updates VMs without replacement', enrolled, {node: ['update'] for node in NODES})
-        assert all(change['change']['after'].get('pool') in (None, '') for change in document['resource_changes'])
-        refusal = run(root, 'plan', '-refresh=false', '-input=false', '-no-color', '-var=k3s_resource_pool=x', success=False)
-        assert 'undeclared variable' in (refusal.stdout + refusal.stderr).lower()
-        attributes(interrupted, MASTER)['smbios'] = []
-        state_file.write_text(json.dumps(interrupted))
-        refusal = run(root, 'plan', '-refresh=false', '-input=false', '-no-color', enabled, success=False)
-        assert refusal.returncode != 0 and 'exactly one control-plane VM' in refusal.stdout + refusal.stderr
-        print('missing master UUID refused: passed', flush=True)
-        print('16 offline real-provider planning checks passed; no API access or apply.')
+            attributes = seeded_attributes(VMIDS[node])
+            if disk_size is not None and node == MASTER:
+                attributes['disk'][0]['size'] = disk_size
+            resources.append(resource(node, BPG_PROVIDER, attributes, self.versions[VM_TYPE], [PASSWORD]))
+            # A forget only decodes telmate's state, so its identity is enough.
+            resources.append(resource(TELMATE[node], TELMATE_PROVIDER,
+                                      dict(id='pve/qemu/%d' % VMIDS[node], vmid=VMIDS[node], target_node='pve',
+                                           name=attributes['name']), self.versions['proxmox_vm_qemu']))
+        return dict(version=4, serial=1, lineage=str(uuid.uuid4()), outputs={}, resources=resources)
+
+    def post_adoption_state(self, *args):
+        """State after PR A's apply: the adopted VMs as planned, the created generations, no telmate resources."""
+        state = self.adoption_state()
+        document = self.plan(state, *args)
+        state['resources'] = [r for r in state['resources'] if r['type'] == VM_TYPE]
+        for node in NODES:
+            planned = change(document, node)
+            find(state, node).update(planned['after'])
+            next(r for r in state['resources'] if r['module'] == MODULE[node])['instances'][0]['sensitive_attributes'] = \
+                sensitive_paths(planned['after_sensitive'])
+            state['resources'].append(resource(GENERATION[node], DATA_PROVIDER,
+                                               dict(id=str(uuid.uuid4()), triggers_replace=None), 0))
+            self.set_generation(state, document, node)
+        return state
+
+    def set_generation(self, state, document, node):
+        """Store the generation input a plan computed, as its apply would."""
+        planned = change(document, GENERATION[node])
+        self.assertFalse(planned['after_unknown'].get('input'), 'generation input unknown in this plan: ' + node)
+        value = dict(value=planned['after']['input'], type='string')
+        find(state, GENERATION[node]).update(input=value, output=value)
+
+    def assert_vms(self, document, expected):
+        self.assertEqual({node: actions(document).get(node) for node in NODES}, expected,
+                         'all changes: %s' % actions(document))
+
+    def test_adoption_is_allowlisted_noop(self):
+        from adoption_gate import adoption_violations
+        document = self.plan(self.adoption_state())
+        got = actions(document)
+        for node in NODES:
+            self.assertEqual(got.get(TELMATE[node]), ['forget'], node)
+            self.assertIn(got.get(node), (['no-op'], ['update']), node)
+            # A create fires no replace_triggered_by (terraform v1.17.3 eval_context_builtin.go:430): U1.
+            self.assertEqual(got.get(GENERATION[node]), ['create'], node)
+        self.assertEqual(len(got), 9, got)
+        self.assertEqual(adoption_violations(document, str(self.root)), [])
+
+    def test_adoption_fixture_bites(self):
+        from adoption_gate import adoption_violations
+        violations = adoption_violations(self.plan(self.adoption_state(disk_size=95)), str(self.root))
+        self.assertTrue(any(MASTER in v and 'disk' in v for v in violations), violations)
+
+    def test_post_adoption_plans_no_changes(self):
+        # What drift.yml sees after PR A's apply.
+        document = self.plan(self.post_adoption_state())
+        self.assertEqual({tuple(a) for a in actions(document).values()}, {('no-op',)}, actions(document))
+
+    def test_new_image_replaces_all(self):
+        document = self.plan(self.post_adoption_state(), NEW_IMAGE)
+        self.assert_vms(document, {node: ['delete', 'create'] for node in NODES})
+        for node in NODES:
+            # The replacement create comes from the unignored config (node_resource_abstract_instance.go:1219-1231).
+            self.assertEqual(change(document, node)['after']['clone'][0]['vm_id'], 901, node)
+
+    def test_master_replace_replaces_workers(self):
+        document = self.plan(self.post_adoption_state(), '-replace=' + MASTER)
+        self.assert_vms(document, {node: ['delete', 'create'] for node in NODES})
+        # U7: the new master's incarnation (its first MAC) is unknown until it exists.
+        self.assertTrue(change(document, MASTER)['after_unknown']['network_device'][0].get('mac_address'))
+
+    def test_interrupted_apply_retry_still_replaces_workers(self):
+        state = self.post_adoption_state()
+        find(state, MASTER)['network_device'][0]['mac_address'] = NEW_MAC  # the master was replaced, then the run stopped
+        document = self.plan(state)
+        self.assert_vms(document, {MASTER: ['no-op'], WORKERS[0]: ['delete', 'create'], WORKERS[1]: ['delete', 'create']})
+        self.set_generation(state, document, WORKERS[0])  # then worker 0 was replaced too
+        self.assert_vms(self.plan(state), {MASTER: ['no-op'], WORKERS[0]: ['no-op'], WORKERS[1]: ['delete', 'create']})
+
+    def test_failed_destroy_retry_needs_nonce_bump(self):
+        # D50(i): the generations moved to the new image, the destroys failed, the VMs are the old ones.
+        state = self.post_adoption_state()
+        self.set_generation(state, self.plan(state, NEW_IMAGE), MASTER)
+        document = self.plan(state, NEW_IMAGE)  # the master keeps its MAC, so the worker inputs are known now
+        for node in WORKERS:
+            self.set_generation(state, document, node)
+        self.assert_vms(self.plan(state, NEW_IMAGE), {node: ['no-op'] for node in NODES})  # the loss, asserted
+        self.assert_vms(self.plan(state, NEW_IMAGE, '-var=rebuild_nonce=1'),
+                        {node: ['delete', 'create'] for node in NODES})
+
+    def test_no_rebuild_flag_keeps_workers(self):
+        document = self.plan(self.post_adoption_state(FLAG_OFF), FLAG_OFF, '-replace=' + MASTER)
+        self.assert_vms(document, {MASTER: ['delete', 'create'], WORKERS[0]: ['no-op'], WORKERS[1]: ['no-op']})
 
 
 if __name__ == '__main__':
-    main()
+    unittest.main(verbosity=2)
