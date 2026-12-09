@@ -66,10 +66,11 @@ static addresses and the DNS server.
 - **Adopted, not recreated.** The VMs moved from `telmate/proxmox` to `bpg/proxmox` by `import` and a telmate
   `removed` block that forgot them without a destroy (terraform#267); the follow-up pull request removed both and
   the telmate provider. `scripts/adoption_gate.py` lets such a plan through only when it changes nothing but
-  provider-only settings, in the plan check and again before the apply.
+  provider-only settings, in the plan check and again before the apply. An imported VM drifts on every
+  attribute; a rebuilt one only on its configured blocks.
 - **A canary that never starts.** `canary.tf` clones the template into VM 299 `k3s-canary` with the full worker
   shape (GPU mapping, three NICs), tagged `canary` only so Ansible ignores it, stopped and not started at boot. It
-  shows once what a bpg-created worker looks like in Proxmox; a later pull request removes it. An imported VM drifts on every attribute; a rebuilt one only on its configured blocks.
+  shows once what a bpg-created worker looks like in Proxmox; a later pull request removes it.
 - **Destroy is a guest shutdown.** A replace or destroy asks the guest to shut down (240 s, while the agent
   or ACPI is on); a guest that outlasts it is force-stopped by Proxmox and the destroy goes on. Any other
   destroy error fails the apply and keeps the lock.
