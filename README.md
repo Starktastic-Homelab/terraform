@@ -30,7 +30,7 @@ image. When an apply changes anything, this repository sends the `repository_dis
 ### What Terraform creates
 
 <p align="center">
-  <img src="docs/diagrams/cluster-topology.svg" alt="Cluster topology: the Debian 13 template VM 900 is cloned into kube-master-01, kube-worker-01 and kube-worker-02 ; each VM has an address on bridges vmbr0 and vmbr1, each worker gets a GPU virtual function, and both workers are recreated when the control plane's SMBIOS UUID changes.">
+  <img src="docs/diagrams/cluster-topology.svg" alt="Cluster topology: the Debian 13 template VM 901 is cloned into kube-master-01, kube-worker-01 and kube-worker-02 ; each VM has an address on bridges vmbr0 and vmbr1, each worker gets a GPU virtual function, and both workers are recreated when the control plane's MAC address changes.">
 </p>
 
 | VM | ID | Tags | Size | `vmbr0` (management) | `vmbr1` (services) | PCI device |
@@ -40,7 +40,7 @@ image. When an apply changes anything, this repository sends the `repository_dis
 | `kube-worker-02` | 202 | `k3s,worker` | 6 vCPU, 24 GB, 96 GB disk | `10.9.9.52` | `10.9.8.52` | GPU virtual function |
 
 `main.tf` calls one module, `modules/vm`, once for the control plane and once per worker. The module
-wraps a single `proxmox_vm_qemu` resource: a q35 machine with SeaBIOS and the host CPU type, a virtio
+wraps a single `bpg/proxmox` `proxmox_virtual_environment_vm` resource: a q35 machine with SeaBIOS and the host CPU type, a virtio
 disk with discard and an I/O thread, and a cloud-init drive that sets the `debian` user, the SSH key, the
 static addresses and the DNS server.
 
@@ -51,15 +51,28 @@ static addresses and the DNS server.
 - **The GPU comes from a Proxmox resource mapping.** Each worker asks for one device from the PCI mapping
   `k3s-worker-gpus`, so no host PCI address appears in this repository.
 - **Workers follow the control plane.** A replaced control plane starts a fresh cluster, and the retained
-  CSI volumes require the old workers to disappear with it. Each worker therefore stores the control
-  plane's SMBIOS UUID in `force_recreate_on_change_of`. Proxmox issues a new UUID on every clone, so a new
+  CSI volumes require the old workers to disappear with it. Each VM's `terraform_data.generation` holds
+  the template name, the control plane's first MAC address (workers only) and `rebuild_nonce`, and
+  `replace_triggered_by` replaces the VM when it changes. Proxmox issues a new MAC on every clone, so a new
   control plane recreates both workers, and a retry after an interrupted apply still catches a worker
   that was left behind. Worker-only changes stay independent. The rule needs exactly one control plane.
+  After a replace whose destroy failed, the generation has already moved on: bump `rebuild_nonce` in a
+  pull request instead of dispatching (`docs/storage-safe-maintenance.md`).
 - **No data disks on the k3s VMs.** Retained volumes live on the storage VM and reach the workers over
   iSCSI (apps ADR 0017), so the module manages only the boot disk and the cloud-init drive, and the VMs
   join no Proxmox resource pool. Proxmox CSI and its pool `k3s-csi` were retired in December 2026.
-  `scripts/csi_wwn_guard.py` still flags an in-place update of a VM whose state holds a SCSI disk, and the
-  apply refuses it unless the pull request accepts the loss.
+  On any disk change bpg detaches every drive the config does not list, so never attach a drive to a k3s VM
+  by hand (ADR 0017 F10).
+- **Adopted, not recreated.** The VMs moved from `telmate/proxmox` to `bpg/proxmox` by `import` (`imports.tf`)
+  and a telmate `removed` block that forgets them without a destroy (both deleted by the follow-up pull request). `scripts/adoption_gate.py` lets such a
+  plan through only when it changes nothing but provider-only settings, in the plan check and again before
+  the apply. An imported VM drifts on every attribute; a rebuilt one only on its configured blocks.
+- **Destroy is a guest shutdown.** A replace or destroy asks the guest to shut down (240 s, while the agent
+  or ACPI is on); a guest that outlasts it is force-stopped by Proxmox and the destroy goes on. Any other
+  destroy error fails the apply and keeps the lock.
+- **Size changes wait for a reboot.** `reboot_after_update = false`: a CPU or memory change applies as
+  pending, and the drift plan may already read the new size. Check `qm pending <id>`, then reboot or
+  rebuild.
 
 ### From pull request to dispatch
 
@@ -86,7 +99,7 @@ such as `[skip ci]` in the pull request title or body ends the run without an ap
 of commit messages: `check-conditions` reads the last one too, but GitHub may then start no run at all.
 Drain mode cordons everything first because draining one node at a time made the evicted pods pile onto
 the next node to be drained. A plan that replaces a k3s VM drains even with no box ticked, because a hard
-stop would cut the retained volumes staged on that worker; the plan comment says so before the merge.
+stop of the VM would cut the retained volumes staged on that worker; the plan comment says so before the merge.
 Destroy mode never drains.
 
 **The apply holds a lock.** The `apply` job runs `scripts/maintenance_apply.py` on the self-hosted runner
@@ -117,12 +130,14 @@ comes back clean it comments and closes the issue.
 | Path | What it holds |
 |---|---|
 | `main.tf` | The two module calls, the address arithmetic and the rebuild cohort wiring |
-| `modules/vm/` | The `proxmox_vm_qemu` resource: disks, NICs, cloud-init, PCI and USB mappings, lifecycle rules |
+| `modules/vm/` | The `proxmox_virtual_environment_vm` resource and its `terraform_data.generation`: disk, NICs, cloud-init, the PCI mapping, lifecycle rules |
+| `imports.tf` | Until the follow-up pull request deletes it: the three `import` blocks that adopt VMs 200-202 into `bpg/proxmox` |
 | `variables.tf`, `terraform.tfvars` | Counts, sizes, bridges and the cohort switch |
-| `providers.tf` | The S3 backend and the pinned `telmate/proxmox` provider |
+| `providers.tf` | The S3 backend, the pinned `bpg/proxmox` provider and `telmate/proxmox` `3.0.2-rc10`, kept only to forget the old state |
 | `outputs.tf` | IDs, names and addresses of the nodes |
 | `packer-manifest.json` | Written by packer's pull request; the `k3s` entry's `custom_data.vm_name` is read, by name |
 | `scripts/maintenance_apply.py` | The locked drain and apply that `apply.yml` runs |
+| `scripts/adoption_gate.py` | Refuses an adoption plan that changes more than provider-only settings |
 | `scripts/tests/` | The two offline suites that `validate-and-plan.yml` runs |
 | `.github/workflows/` | The five workflows below |
 | `.github/actions/s3-cp/` | Composite action that copies the plan to and from the bucket |
@@ -156,6 +171,9 @@ python3 scripts/tests/test-rebuild-cohort.py
 
 # Locked apply against fake tools; needs PyYAML and the lock helper from ansible main
 PYTHONPATH=<ansible checkout>/scripts python3 scripts/tests/test-maintenance-workflow.py
+
+# Adoption gate on hand-built plan JSON
+python3 scripts/tests/test-adoption-gate.py
 ```
 
 A real plan needs the same environment as the plan step in `validate-and-plan.yml`:
@@ -165,6 +183,7 @@ export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_ENDPOINT_URL=...   # 
 export PM_API_URL=... PM_API_TOKEN_ID=... PM_API_TOKEN_SECRET=...             # the Proxmox API token
 export TF_VAR_ssh_pub_key="ssh-ed25519 ..."
 export TF_VAR_base_vm_name="$(jq -er '[.builds[] | select(.name=="k3s")] | last | .custom_data.vm_name' packer-manifest.json)"
+. scripts/bpg_env.sh                                                          # maps PM_* and the key onto bpg's PROXMOX_VE_*
 
 terraform init
 terraform plan
@@ -176,7 +195,7 @@ and merge.
 ## Operations
 
 - [Storage-safe maintenance](docs/storage-safe-maintenance.md): the maintenance lock, the `drained_nodes`
-  hand-off, recovery after a failed run, the wwn guard and coordinated control-plane replacement. The CSI
+  hand-off, recovery after a failed run and coordinated control-plane replacement. The CSI
   sections are history since the Proxmox CSI retirement (December 2026).
 - [Security policy](SECURITY.md): how to report a vulnerability.
 

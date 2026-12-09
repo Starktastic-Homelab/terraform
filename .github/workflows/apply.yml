@@ -9,12 +9,7 @@ on:
     paths-ignore:
       - 'README.md'
       - 'renovate.json'
-  workflow_dispatch:
-    inputs:
-      accept_csi_wwn_loss:
-        description: Accept the loss of wwn on Proxmox CSI disks (restore by hand after)
-        type: boolean
-        default: false
+  workflow_dispatch: {}
 
 env:
   KUBECONFIG: /tmp/kubeconfig
@@ -121,9 +116,6 @@ jobs:
       MAINTENANCE_OWNER: ${{ github.repository }}/${{ github.run_id }}/${{ github.run_attempt }}
       PYTHONPATH: ${{ github.workspace }}/maintenance-helper/scripts
       APPLY_MODE: ${{ needs.check-conditions.outputs.apply_mode }}
-      # Read only by scripts/maintenance_apply.py (csi_wwn_guard.acknowledged); never put these in a run script.
-      PR_BODY: ${{ github.event.pull_request.body }}
-      ACCEPT_CSI_WWN_LOSS: ${{ inputs.accept_csi_wwn_loss }}
       EVENT_NAME: ${{ github.event_name }}
       AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
@@ -147,6 +139,8 @@ jobs:
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v4
         with:
+          # renovate: datasource=github-releases depName=hashicorp/terraform
+          terraform_version: 'v1.17.3'
           terraform_wrapper: false
 
       - name: Setup Kubectl
@@ -201,6 +195,7 @@ jobs:
       - name: Acquire ownership and execute infrastructure operation
         id: apply
         run: |
+          . scripts/bpg_env.sh
           if [ "$EVENT_NAME" != workflow_dispatch ] && [ "$APPLY_MODE" != destroy ]; then
             python3 scripts/maintenance_apply.py --mode "$APPLY_MODE" --saved-plan
           else

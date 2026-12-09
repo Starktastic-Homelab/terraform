@@ -35,87 +35,76 @@ lock on a timer or rerun apply to take over. A lock protects participating tools
 it cannot constrain a Proxmox administrator using the GUI. Review current writer
 holds and generation-retirement evidence before replacing an iSCSI worker.
 
-### Clean shutdown before destroy
+### Destroy is a guest shutdown
 
-The provider destroys a VM with a hard stop, so a guest loses writes that had not reached disk yet. On
-2026-11-20 that left Tempo with an empty block, which stopped its retention.
+A hard stop loses writes that had not reached disk yet: on 2026-11-20 the old provider's hard stop left Tempo with an empty
+block, which stopped its retention. The k3s VMs use bpg's `stop_on_destroy = false` with `timeout_shutdown_vm = 240`
+(#245's reviewed bound, against about 95 s measured), so a replace or destroy-mode destroy first asks the guest to
+shut down (`status/shutdown` with `forceStop=1`) while the agent or ACPI is on. A guest that outlasts the 240 s is
+force-stopped by Proxmox and the destroy goes on (bpg #3374, source-read and unproven live). Any other destroy or
+create error fails the apply, and the lock stays held. Shutdowns run per VM under Terraform's parallelism, not in
+one batch, and nothing restarts a VM after a failed apply: a failed run can leave VMs stopped.
 
-Before `terraform destroy` or `apply`, after the CSI wwn guard and any drain, `maintenance_apply.py` reads the VMs the
-plan deletes (`terraform show -json plan.tfplan`, already parsed for the guard); in destroy mode it reads every VM in state. That JSON is
-parsed in memory and never printed. The script then:
+### Recovery after a failed replace (ADR 0017 D50(i))
 
-1. Rechecks ownership.
-2. Asks Proxmox to shut those guests down through the agent (`status/shutdown`, 240s timeout).
-3. Waits until each one reports `stopped`.
+On a replace, `terraform_data.generation` updates before or alongside the VM's destroy. If the destroy then fails
+(with any error other than the shutdown timeout), state holds the new generation and the old VM, so the next plan
+has no trigger and does not replace it. Bring each step to Ben:
 
-This takes about 95s. Any error or timeout prints a `::warning::` and falls back to the provider's hard stop;
-only a lost lock aborts. If the apply then fails, the script tries to restart the targets before keeping the
-lock, so a stale plan doesn't leave the cluster powered off.
+1. Never dispatch `apply.yml` after a failed replace.
+2. Start every VM the failed run left stopped (`qm start <id>`) and wait until every node is Ready. Without this the
+   next drain waits on the pods of the NotReady node and fails after the lock is taken.
+3. Release the lock by ansible `docs/maintenance-lock-release.md` (section 3.4, then section 4).
+4. Open a PR that bumps `rebuild_nonce` in `terraform.tfvars`, which replaces all three VMs. It carries no skip
+   marker in title, body or commits. Before merging, every node must be Ready.
+5. After its deploy, uncordon by hand any node still `SchedulingDisabled`: the failed run cordoned it, and the next
+   run's `drained_nodes` lists only nodes that were schedulable.
+
+This assumes the only casualty is a VM left stopped. If another VM was already destroyed or recreated, "every node
+Ready" is unreachable: with the master still serving the API, delete the dead Nodes' objects first; with no API,
+destroy mode is the way out. Bring either case to Ben.
+
+### Pending size changes and drift
+
+`reboot_after_update = false`: a CPU or memory change applies as pending, and bpg's read may already show the new
+value, so the drift plan hides that the VM still runs the old size. Check `qm pending <id>`, then reboot or rebuild.
+VMs 200-202 were adopted by `import`, so they drift on every attribute bpg reads; a VM rebuilt from the module
+drifts only on its configured blocks.
 
 Offline behavioral checks (with the pinned Ansible helper on `PYTHONPATH`):
 `python3 scripts/tests/test-maintenance-workflow.py`. These use fake executables,
 not live Terraform state; real cross-container locking remains a deployment gate.
 
+### No out-of-band drives (ADR 0017 F10)
 
-### Proxmox CSI disk ownership
+The k3s VMs carry no data disks: retained volumes are iSCSI from the storage VM. bpg's `disk` is a flat list, and on
+any change to it bpg deletes every live drive the config does not list. Never attach a drive to a k3s VM by hand:
+the next disk edit would detach it.
 
-> History. Proxmox CSI was retired in December 2026 (apps ADR 0017, Migration 4): the module no longer ignores
-> `disks[0].scsi`, and the k3s VMs carry no SCSI data disks. The wwn guard below still runs and still fails
-> closed on any SCSI disk in state.
+### Adoption gate
 
-The shared VM module reserves SCSI disk attachments for the upstream Proxmox CSI
-controller with `ignore_changes = [disks[0].scsi]`. Terraform still manages the
-virtio0 boot disk and ide2 cloud-init disk. Do not add Terraform-managed SCSI
-volumes to this module: their later changes would also be ignored.
+VMs 200-202 moved from telmate to bpg by `import` (`imports.tf`) and a telmate `removed { lifecycle { destroy =
+false } }` block; the follow-up PR (PR B) deletes both, after which the gate passes every plan untouched.
+`scripts/adoption_gate.py` reads the plan JSON. While any change imports a VM or forgets a
+`proxmox_vm_qemu`, it allows only those forgets, imported VMs whose changed keys are a subset of
+`reboot_after_update`, `timeout_shutdown_vm`, `timeout_stop_vm` and `purge_on_destroy`, and `terraform_data`
+generation creates or no-ops. While any root `*.tf` holds an `import` block, it refuses every other plan, and
+destroy mode refuses before the lock. It prints addresses, action lists and key names, never values. The PR plan
+step runs it (a failure leaves no saved plan in S3 and a red check), and `maintenance_apply.py` runs it again on
+the saved plan before any drain or apply.
 
-This keeps CSI slots out of the plan diff, but it does **not** make an in-place
-VM update safe. telmate/proxmox 3.0.2-rc10 (and upstream `master` as of
-2026-11-16) re-sends every `scsiN` slot from state on any update, and its nested
-`disks` block never reads or sends `wwn`. The update rewrites each CSI slot
-without `wwn=`; after the provider's reboot the guest has no
-`/dev/disk/by-id/wwn-*` and CSI cannot mount the volume (outage 2026-11-16,
-terraform#241: a memory-only plan took down 32 of 33 retained volumes).
+### k3s VM replace drains first (D41)
 
-`scripts/csi_wwn_guard.py` therefore flags any `proxmox_vm_qemu` in-place update
-whose prior state holds a SCSI disk or passthrough, or has no `disks` list at all
-(fail closed if the provider schema changes). The PR plan comment prints a
-warning, and `scripts/maintenance_apply.py` refuses the apply (before drain, lock
-released) unless the PR body ticks "Accept that this apply strips wwn from
-Proxmox CSI disks" before merge, or a dispatch sets `accept_csi_wwn_loss`. A
-dispatch without a PR plan now plans first and applies that plan, so it is
-checked too. Replacements (`delete`+`create`) and destroy mode are not flagged:
-new VMs get fresh CSI attachments. Drain mode is not a workaround: the plan is
-taken before the drain. If you accept, restore each slot right after the apply:
-take `lun` (slot `scsiN`) and the wwn from each VolumeAttachment's
-`status.attachmentMetadata.DevicePath`, run `qm set <vmid> --scsiN '<same
-line>,wwn=<wwn>'`, then `qm reboot` the workers one at a time.
-
-A k3s VM replace drains first (D41). Right after the wwn check, from the same parsed plan,
+Right after the adoption gate and the clone check, from the same parsed plan,
 `maintenance_apply.py` switches a normal-mode apply to drain when the plan replaces any
 `module.master_nodes[*]` or `module.worker_nodes[*]` VM (`scripts/k3s_replace_guard.py`), PR merge and
 dispatch alike; the lock keeps its `terraform-normal` name and `drained_nodes` is sent as in drain mode.
-After Retirement retained volumes are always staged on some worker, and normal mode would hard-stop it. The
+Retained volumes are always staged on some worker, and stopping it without a drain would skip their unstage. The
 storage root (`--chdir`) never drains, a delete-only change does not switch, and destroy mode never
 drains. If the Kubernetes API is down, `kubectl get nodes` fails before any Terraform mutation and the
 lock is kept, as for every failed drain. The PR plan comment prints the replaced VMs on a `NOTICE:` line.
 Before any drain of a saved plan, the lineage and serial of the state it was planned against must match
 `terraform state pull`; a stale plan is refused and the lock released, so re-run the PR plan.
-
-The wwn guard does not protect worker-owned disks from deletion: retained CSI images must be allocated
-under a separate reserved Proxmox owner ID outside this cluster's Terraform
-state. The NAS export, Proxmox storage registration, CSI credentials and retained
-PV/PVC bindings also have independent lifecycles. Never put that owner ID into
-the disposable VM range.
-
-The ownership rule was qualified with the pinned Telmate 3.0.2-rc10 provider in
-separate disposable Debian NFS and TrueNAS 25 labs: no-op/unrelated updates,
-native worker movement, PVC growth, and two complete rebuilds against each
-backend preserved the retained image. This module change alone does not install
-CSI, allocate storage or change an application PVC. Shared bootstrap,
-old-writer exclusion and GitOps resize sequencing must be integrated before
-production activation. Existing maintenance locking and PR apply modes remain
-unchanged; no Velero checkpoint is introduced.
-
 
 ### Coordinated control-plane replacement
 
@@ -132,14 +121,15 @@ has no control-plane marker yet. Keep it enabled afterwards. Turning it off also
 changes that marker and can replace workers; it is not a non-disruptive rollback.
 This source PR must have a real provider plan showing no current VM changes.
 
-When enabled, each worker stores the control-plane SMBIOS UUID in Telmate's native
-`force_recreate_on_change_of` field. The pinned provider marks this field `ForceNew`.
-A planned master replacement makes its UUID unknown and forces worker replacement;
-a completed master recreation leaves a different UUID, so a retry still replaces
+When enabled, each worker's `terraform_data.generation` input holds the control plane's first
+MAC address (`network_device[0].mac_address`, module output `incarnation`), beside the template
+name and `rebuild_nonce`, and the VM's `replace_triggered_by` names that resource.
+A planned master replacement makes its MAC unknown and forces worker replacement;
+a completed master recreation leaves a different MAC, so a retry still replaces
 any surviving worker whose stored marker is old. Numeric VMIDs and provider resource
 IDs can be reused and are not sufficient generation identities. The policy requires
-exactly one master with a valid UUID; multi-master recovery needs separate design.
-[Provider field](https://github.com/Telmate/terraform-provider-proxmox/blob/v3.0.2-rc10/proxmox/resource_vm_qemu.go).
+exactly one master with a known MAC; multi-master recovery needs separate design.
+A create of the generation fires no replace (terraform v1.17.3), so adopting the VMs replaced nothing.
 
 The existing apply workflow dispatches Ansible only after Terraform succeeds.
 Packer guests have no k3s installation, so a new master cannot bootstrap its fresh
@@ -151,12 +141,12 @@ sequence. NAS exports, external image ownership and retained disks stay outside
 this VM lifecycle.
 
 `python3 scripts/tests/test-rebuild-cohort.py` runs real pinned-provider plans in a
-temporary local backend with synthetic state, a closed loopback API endpoint, API
-permission probing disabled and refresh disabled. It never applies. Initial provider
+temporary local backend with synthetic bpg state, a closed loopback API endpoint and
+refresh disabled. It never applies. Initial provider
 installation may need network access. The checks cover no-op and in-place changes,
 master/worker/image replacement, interrupted replacement retries, inert source
 defaults, first activation and missing master identity. Runtime power-off/deletion,
-UUID regeneration, retained storage survival and the integrated Ansible handoff still
+MAC regeneration, retained storage survival and the integrated Ansible handoff still
 need disposable-lab qualification before activation. The paired drain handoff moves
 readiness and uncordoning after Ansible installs k3s and before application bootstrap;
 offline checks and a no-op production plan do not qualify a live replacement.

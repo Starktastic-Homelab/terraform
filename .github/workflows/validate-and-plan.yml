@@ -25,6 +25,7 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/maintenance-helper/scripts
       - run: python3 scripts/tests/test-storage-ci.py
       - run: python3 scripts/tests/test-clone-source.py
+      - run: python3 scripts/tests/test-adoption-gate.py
 
   rebuild-policy-tests:
     name: Offline cluster rebuild policy
@@ -53,7 +54,7 @@ jobs:
       AWS_ENDPOINT_URL: ${{ secrets.S3_ENDPOINT }}
     runs-on: self-hosted
     container:
-      image: hashicorp/terraform:latest
+      image: hashicorp/terraform:1.17.3
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -73,7 +74,10 @@ jobs:
           echo "TF_VAR_base_vm_name=$name" >> "$GITHUB_ENV"
 
       - name: Create Terraform plan
+        id: plan
         run: |
+          apk add --no-cache python3
+          . scripts/bpg_env.sh
           set +e
           terraform plan -no-color -detailed-exitcode -out='plan.tfplan' > plan.log
           EXIT_CODE=$?
@@ -89,15 +93,16 @@ jobs:
             exit 1
           fi
 
-          # The wwn guard warns in the PR comment before merge; scripts/maintenance_apply.py is the hard stop.
-          # Only VM addresses are printed; the plan JSON never leaves this step.
-          apk add --no-cache python3
-          terraform show -json plan.tfplan | python3 scripts/csi_wwn_guard.py | tee -a plan.log
           # No pipes: under sh -e a failed show or guard fails the step instead of dropping the D41 line.
-          # plan.json holds prior state: removed here and by the cleanup step.
+          # The adoption gate warns here; scripts/maintenance_apply.py is the hard stop. Both print addresses and
+          # key names only. plan.json holds prior state: removed here and by the cleanup step.
           terraform show -json plan.tfplan > plan.json
           python3 scripts/k3s_replace_guard.py < plan.json >> plan.log
+          GATE=0
+          python3 scripts/adoption_gate.py --root . < plan.json > gate.log || GATE=1
           rm -f plan.json
+          cat gate.log; cat gate.log >> plan.log
+          echo "gate=$GATE" >> "$GITHUB_OUTPUT"
           base64 plan.log > plan.log.b64
 
           echo "✅ Plan generated with Exit Code: $EXIT_CODE"
@@ -157,7 +162,21 @@ jobs:
           STORAGE_PLAN_PREFIX: s3://${{ secrets.S3_TF_PLAN_BUCKET }}/pr-${{ github.event.pull_request.number }}/storage/
         run: aws s3 rm "$STORAGE_PLAN_PREFIX" --recursive --quiet
 
+      # A failed gate leaves no k3s saved plan, so a plan from an earlier, passing push cannot be applied.
+      - name: Remove the k3s plan from S3 after a failed adoption gate
+        if: steps.plan.outputs.gate != '0'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
+          AWS_ENDPOINT_URL: ${{ secrets.S3_ENDPOINT }}
+          AWS_REGION: us-east-1
+          K3S_PLAN_PREFIX: s3://${{ secrets.S3_TF_PLAN_BUCKET }}/pr-${{ github.event.pull_request.number }}
+        run: |
+          aws s3 rm "$K3S_PLAN_PREFIX/plan.tfplan" --quiet
+          aws s3 rm "$K3S_PLAN_PREFIX/plan.exitcode" --quiet
+
       - name: Upload Terraform plan and exitcode to S3
+        if: steps.plan.outputs.gate == '0'
         uses: ./.github/actions/s3-cp
         with:
           aws_access_key_id: ${{ secrets.S3_ACCESS_KEY }}
@@ -186,14 +205,21 @@ jobs:
           name: planlog
           path: plan.log.b64
 
+      # Red check, with the gate lines in the artifact and the comment.
+      - name: Fail on the adoption gate
+        if: steps.plan.outputs.gate != '0'
+        run: exit 1
+
       - name: Remove saved plan from the runner workspace
         if: always()
-        run: rm -f plan.tfplan plan.json plan.exitcode plan.log plan.log.b64 storage/plan.tfplan storage/plan.exitcode storage/plan.log
+        run: rm -f plan.tfplan plan.json gate.log plan.exitcode plan.log plan.log.b64 storage/plan.tfplan storage/plan.exitcode storage/plan.log
 
   comment:
     name: Comment plan in Pull Request
     runs-on: ubuntu-latest
     needs: validate-and-plan
+    # Posts the adoption gate lines even when the plan job is red.
+    if: ${{ !cancelled() }}
     permissions:
       pull-requests: write
     steps:

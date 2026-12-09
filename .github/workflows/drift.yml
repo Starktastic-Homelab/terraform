@@ -11,7 +11,7 @@ jobs:
     runs-on: self-hosted
     timeout-minutes: 15
     container:
-      image: hashicorp/terraform:latest
+      image: hashicorp/terraform:1.17.3
     env:
       PM_API_URL: ${{ secrets.PM_API_URL }}
       PM_API_TOKEN_ID: ${{ secrets.PM_API_TOKEN_ID }}
@@ -40,6 +40,8 @@ jobs:
         env:
           TF_VAR_ssh_pub_key: ${{ vars.TF_VAR_SSH_PUB_KEY }}
         run: |
+          apk add --no-cache python3
+          . scripts/bpg_env.sh
           set +e
           # -detailed-exitcode: 0=Succeeded, 1=Error, 2=Succeeded with diff (drift)
           terraform plan -detailed-exitcode -no-color > drift.log
