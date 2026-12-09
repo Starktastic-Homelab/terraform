@@ -201,6 +201,8 @@ class Cohort(unittest.TestCase):
         from k3s_replace_guard import k3s_replacements
         document = self.plan(self.post_adoption_state())
         self.assertEqual(actions(document), {a: ['no-op'] for node in NODES for a in (node, GENERATION[node])})
+        # No resource line at all: the seeded state has no root outputs, so only output changes print.
+        self.assertIsNone(self.summary)
         self.assertEqual(adoption_violations(document, str(self.root)), [])
         self.assertEqual(k3s_replacements(document), [])
 
