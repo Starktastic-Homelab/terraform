@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1100" height="800" viewBox="0 0 1100 800" role="img" aria-labelledby="t d">
   <title id="t">Cluster topology: three K3s VMs cloned from one template</title>
-  <desc id="d">Terraform reads the template name from packer-manifest.json and clones the Debian 13 template, VM 900, into three VMs: kube-master-01 (VM 200, 4 vCPU, 12 GB memory), kube-worker-01 (VM 201) and kube-worker-02 (VM 202), each worker with 6 vCPU and 24 GB memory. Every VM has a 96 GB disk and two network interfaces: one on bridge vmbr0, the management network 10.9.9.0/24, and one on bridge vmbr1, the services network 10.9.8.0/24, with host addresses .50, .51 and .52. Each worker also gets a GPU virtual function through the Proxmox PCI mapping k3s-worker-gpus. Each worker stores the control plane's SMBIOS UUID in force_recreate_on_change_of, so replacing the control plane recreates both workers.</desc>
+  <desc id="d">Terraform reads the template name from packer-manifest.json and clones the Debian 13 template, VM 901, into three VMs: kube-master-01 (VM 200, 4 vCPU, 12 GB memory), kube-worker-01 (VM 201) and kube-worker-02 (VM 202), each worker with 6 vCPU and 24 GB memory. Every VM has a 96 GB disk and two network interfaces: one on bridge vmbr0, the management network 10.9.9.0/24, and one on bridge vmbr1, the services network 10.9.8.0/24, with host addresses .50, .51 and .52. Each worker also gets a GPU virtual function through the Proxmox PCI mapping k3s-worker-gpus. Each worker's replace_triggered_by generation holds the control plane's first network MAC address, so replacing the control plane recreates both workers.</desc>
   <defs>
     <radialGradient id="ga"><stop offset="0" stop-color="#3B82F6" stop-opacity=".55"/><stop offset="1" stop-color="#3B82F6" stop-opacity="0"/></radialGradient>
     <radialGradient id="gb"><stop offset="0" stop-color="#6366F1" stop-opacity=".45"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
@@ -117,7 +117,7 @@
   <rect class="card" x="409" y="108" width="400" height="72" rx="20"/><rect class="rim" x="409.5" y="108.5" width="399" height="71" rx="19.5"/>
   <rect class="tile" x="423" y="122" width="44" height="44" rx="13.2"/><use href="#i-packer" x="431.8" y="130.8" width="26.4" height="26.4"/>
   <text class="t1" x="481" y="141" font-size="17" font-weight="800">Debian 13 template</text>
-  <text class="t2" x="481" y="161" font-size="13"><tspan class="acc mono" font-size="12.5">VM 900</tspan> · built by packer, cloned by name</text>
+  <text class="t2" x="481" y="161" font-size="13"><tspan class="acc mono" font-size="12.5">VM 901</tspan> · built by packer, cloned by VMID</text>
   <g class="t2" font-size="13">
     <text x="833" y="140">A new image name</text>
     <text x="833" y="158">replaces all three VMs.</text>
@@ -157,13 +157,13 @@
     <text x="40" y="392">cohort</text>
   </g>
   <path class="side" d="M426 380H476M455 380V358Q455 352 461 352H757Q763 352 763 358V374Q763 380 769 380H784"/><path class="sidehead" d="M485 380l-9 -5v10z"/><path class="sidehead" d="M793 380l-9 -5v10z"/>
-  <rect class="wf" x="178" y="366" width="246" height="28" rx="8"/><text class="wft mono" x="188" y="384.55" font-size="13">smbios_uuid</text>
-  <rect class="wf" x="486" y="366" width="246" height="28" rx="8"/><text class="wft mono" x="496" y="384.55" font-size="13">force_recreate_on_change_of</text>
-  <rect class="wf" x="794" y="366" width="246" height="28" rx="8"/><text class="wft mono" x="804" y="384.55" font-size="13">force_recreate_on_change_of</text>
+  <rect class="wf" x="178" y="366" width="246" height="28" rx="8"/><text class="wft mono" x="188" y="384.55" font-size="13">net0 mac_address</text>
+  <rect class="wf" x="486" y="366" width="246" height="28" rx="8"/><text class="wft mono" x="496" y="384.55" font-size="13">replace_triggered_by</text>
+  <rect class="wf" x="794" y="366" width="246" height="28" rx="8"/><text class="wft mono" x="804" y="384.55" font-size="13">replace_triggered_by</text>
   <g class="t2" font-size="12.5">
     <text x="178" y="411">new on every clone or recreation</text>
-    <text x="486" y="411">a new UUID recreates this worker</text>
-    <text x="794" y="411">a new UUID recreates this worker</text>
+    <text x="486" y="411">a new MAC recreates this worker</text>
+    <text x="794" y="411">a new MAC recreates this worker</text>
   </g>
 
   <!-- bridges -->

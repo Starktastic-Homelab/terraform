@@ -6,7 +6,13 @@ worker_count  = 2
 worker_cores  = 6
 worker_memory = 24576
 
-os_disk_size = "96G"
+os_disk_size = 96
+
+# The template the VMs clone; its name is the Packer manifest vm_name (TF_VAR_base_vm_name).
+k3s_template_vmid = 901
+
+# Bump to rebuild every VM (ADR 0017 D50(i)).
+rebuild_nonce = 0
 
 network_interfaces = [
   {

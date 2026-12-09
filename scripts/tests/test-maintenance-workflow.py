@@ -2,7 +2,6 @@
 from contextlib import redirect_stdout
 import importlib.util
 import io
-import itertools
 import json
 import os
 from pathlib import Path
@@ -19,21 +18,22 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'scripts'))
 from maintenance_apply import execute
-from csi_wwn_guard import ACK_TEXT, scsi_updates
 from k3s_replace_guard import k3s_replacements
 
-def vm(address,actions,slot=None):
-    # Shape of `terraform show -json` for telmate/proxmox 3.0.2-rc10 (disks/scsi/scsiN/{disk,passthrough,...}).
-    scsi={'scsi%d'%n:[] for n in range(31)}
-    if slot:scsi['scsi1']=[{'cdrom':[],'cloudinit':[],'disk':[],'passthrough':[],**slot}]
-    before={'name':address,'disks':[{'scsi':[scsi],'virtio':[{'virtio0':[{'disk':[{'size':'32G'}]}]}]}]}
-    return {'address':address,'type':'proxmox_vm_qemu','change':{'actions':actions,'before':None if actions==['create'] else before}}
+def vm(address,actions,type='proxmox_virtual_environment_vm',importing=False,**after):
+    # Shape of `terraform show -json` for bpg/proxmox; a planned create carries its clone source (template 901).
+    before=None if actions==['create'] else {'name':address,'disk':[{'interface':'virtio0','datastore_id':'vm-pool','size':96}]}
+    planned=None if actions==['delete'] else {**(before or {}),**({'clone':[{'vm_id':901,'full':True}]} if 'create' in actions else {}),**after}
+    change={'actions':actions,'before':before,'after':planned,'after_unknown':{}}
+    if importing:change['importing']={'id':'pve/200'}
+    return {'address':address,'type':type,'change':change}
 
-CSI_DISK={'disk':[{'storage':'k3s-block','size':'8G','serial':'','wwn':''}]}
-WORKER='module.workers.proxmox_vm_qemu.vm["kube-worker-01"]'
-K3S_WORKER='module.worker_nodes[0].proxmox_vm_qemu.vm'
-K3S_MASTER='module.master_nodes[0].proxmox_vm_qemu.vm'
-K3S_REPLACE={'resource_changes':[vm(K3S_WORKER,['delete','create'])]}
+BASE='packer-k3s-debian-13.8.0-1'
+VARS={'base_vm_name':{'value':BASE}}
+K3S_WORKER='module.worker_nodes[0].proxmox_virtual_environment_vm.vm'
+K3S_WORKER1='module.worker_nodes[1].proxmox_virtual_environment_vm.vm'
+K3S_MASTER='module.master_nodes[0].proxmox_virtual_environment_vm.vm'
+K3S_REPLACE={'resource_changes':[vm(K3S_WORKER,['delete','create'])],'variables':VARS}
 DRAIN=['--ignore-daemonsets','--delete-emptydir-data','--disable-eviction','--timeout=120s']
 
 class WorkflowTests(unittest.TestCase):
@@ -49,6 +49,13 @@ class WorkflowTests(unittest.TestCase):
         self.output_env=patch.dict(os.environ,{'GITHUB_OUTPUT':str(self.output)})
         self.output_env.start();self.addCleanup(self.output_env.stop)
         self.cwd=os.getcwd();os.chdir(self.root);self.addCleanup(os.chdir,self.cwd)
+        # Destroy mode reads the k3s template from the checkout and the manifest name from the env (I6).
+        (self.root/'terraform.tfvars').write_text('master_count = 1\nk3s_template_vmid = 901\n')
+        self.name_env=patch.dict(os.environ,{'TF_VAR_base_vm_name':BASE})
+        self.name_env.start();self.addCleanup(self.name_env.stop)
+        # No test reaches PVE: every clone check passes unless a test says otherwise.
+        clone=patch('maintenance_apply.check_clone_source.main',return_value=0)
+        self.clone=clone.start();self.addCleanup(clone.stop)
 
     def run_command(self,args,**kwargs):
         self.commands.append(args);self.calls.append((kwargs.get('cwd'),args))
@@ -71,7 +78,7 @@ class WorkflowTests(unittest.TestCase):
                 self.assertIn(apply,self.commands)
                 if mode=='destroy':self.assertIn(['terraform','destroy','-auto-approve'],self.commands)
                 else:
-                    # A dispatch without a PR plan still applies only a plan the CSI guard has read.
+                    # A dispatch without a PR plan still applies only a plan the gates have read.
                     self.assertLess(self.commands.index(['terraform','plan','-out=plan.tfplan']),self.commands.index(['terraform','show','-json','plan.tfplan']))
                     self.assertLess(self.commands.index(['terraform','show','-json','plan.tfplan']),self.commands.index(apply))
                 if mode=='drain':
@@ -119,47 +126,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(output['has_changes'],'false')
         self.assertEqual(json.loads(output['drained_nodes']),[])
 
-    def test_csi_wwn_guard_refuses_before_any_mutation_and_releases_lock(self):
-        Path('plan.tfplan').write_bytes(b'fixture');Path('plan.exitcode').write_text('2')
-        self.plan={'resource_changes':[vm(WORKER,['update'],CSI_DISK)]}
-        for mode,saved in [('normal',True),('drain',True),('normal',False),('drain',False)]:
-            with self.subTest(mode=mode,saved=saved),patch('maintenance_apply.subprocess.run',side_effect=self.run_command):
-                self.commands=[]
-                with self.assertRaisesRegex(SystemExit,re.escape(WORKER)):execute(mode,saved,self.lock)
-                self.assertFalse(any(cmd[0]=='kubectl' or cmd[:2]==['terraform','apply'] for cmd in self.commands))
-                # Nothing changed, so the refusal must not strand the maintenance lock.
-                self.assertFalse((self.lock/'operation.json').exists())
-                self.assertFalse(self.output.exists())
-
-    def test_ack_read_by_maintenance_apply(self):
-        Path('plan.tfplan').write_bytes(b'fixture');Path('plan.exitcode').write_text('2')
-        self.plan={'resource_changes':[vm(WORKER,['update'],CSI_DISK)]}
-        ticked='- [x] '+ACK_TEXT
-        for event,extra,allowed in [
-                ('pull_request',{'PR_BODY':'Intro\n'+ticked+'\n'},True),
-                ('pull_request',{'PR_BODY':'- [ ] '+ACK_TEXT},False),
-                ('pull_request',{'PR_BODY':'Do not '+ticked+' yet'},False),
-                ('pull_request',{},False),
-                ('pull_request',{'PR_BODY':'Intro\r\n'+ticked+'\r\nEnd\r\n'},True),
-                ('workflow_dispatch',{'ACCEPT_CSI_WWN_LOSS':'true'},True),
-                ('workflow_dispatch',{'ACCEPT_CSI_WWN_LOSS':'TRUE'},False),
-                ('workflow_dispatch',{'ACCEPT_CSI_WWN_LOSS':'false'},False),
-                ('workflow_dispatch',{'PR_BODY':ticked},False),  # each event reads only its own ack
-                ('pull_request',{'ACCEPT_CSI_WWN_LOSS':'true'},False),
-                ('push',{'PR_BODY':ticked},True),
-                ('',{'ACCEPT_CSI_WWN_LOSS':'true'},False)]:
-            with self.subTest(event=event,extra=extra),patch.dict(os.environ,{'EVENT_NAME':event,**extra}),patch('maintenance_apply.subprocess.run',side_effect=self.run_command):
-                for key in {'PR_BODY','ACCEPT_CSI_WWN_LOSS'}-extra.keys():os.environ.pop(key,None)
-                self.commands=[];self.output.unlink(missing_ok=True)
-                if allowed:
-                    self.assertTrue(execute('normal',True,self.lock))
-                    self.assertIn(['terraform','apply','plan.tfplan'],self.commands)
-                else:
-                    with self.assertRaisesRegex(SystemExit,re.escape(WORKER)):execute('normal',True,self.lock)
-                    self.assertFalse(any(cmd[0]=='kubectl' or cmd[:2]==['terraform','apply'] for cmd in self.commands))
-                    self.assertFalse((self.lock/'operation.json').exists())
-                    self.assertFalse(self.output.exists())
-
     def test_capture_is_explicit(self):
         captured=[]
         def record(args,**kwargs):
@@ -169,11 +135,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual({args for args,capture in captured if capture is True},
                          {('kubectl','get','nodes','-o','json'),('terraform','show','-json','plan.tfplan')})
         self.assertTrue(all(capture in (True,False) for _,capture in captured))
-
-    def test_destroy_mode_skips_the_guard(self):
-        self.plan={'resource_changes':[vm(WORKER,['update'],CSI_DISK)]}
-        with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):execute('destroy',False,self.lock)
-        self.assertNotIn(['terraform','show','-json','plan.tfplan'],self.commands)
 
     def saved_plan(self):
         Path('plan.tfplan').write_bytes(b'fixture');Path('plan.exitcode').write_text('2')
@@ -209,15 +170,10 @@ class WorkflowTests(unittest.TestCase):
         output=dict(line.split('=',1) for line in self.output.read_text().splitlines())
         self.assertEqual(json.loads(output['drained_nodes']),[])
 
-    def test_wwn_refusal_comes_before_the_drain_switch(self):
-        self.saved_plan();self.plan={'resource_changes':[vm(K3S_WORKER,['update'],CSI_DISK),vm(K3S_MASTER,['delete','create'])]}
-        with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):
-            with self.assertRaisesRegex(SystemExit,'Refusing apply. .*'+re.escape(K3S_WORKER)):execute('normal',True,self.lock)
-        self.assertFalse(any(cmd[0]=='kubectl' or cmd[:2]==['terraform','apply'] for cmd in self.commands))
-        self.assertFalse((self.lock/'operation.json').exists())
-
     def test_chdir_never_drains(self):
-        self.storage_plan();self.plan=K3S_REPLACE
+        # A storage-shaped plan (its clone inputs present), so only the drain switch is under test.
+        self.storage_plan();self.plan=self.storage_vm(['create'])
+        self.plan['resource_changes']=[vm(K3S_WORKER,['delete','create'],disk=[{'interface':'virtio0','datastore_id':'local-zfs','size':4}])]
         with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):execute('normal',True,self.lock,workdir='storage')
         self.assertFalse(any(cmd[0]=='kubectl' for cmd in self.commands))
         self.assertIn(('storage',['terraform','apply','plan.tfplan']),self.calls)
@@ -334,86 +290,118 @@ class WorkflowTests(unittest.TestCase):
             with self.subTest(error=error):
                 self.commands=[];self.assert_clone_refusal(side_effect=error)
 
-class CsiWwnGuardTests(unittest.TestCase):
-    def test_only_in_place_updates_of_vms_holding_scsi_disks_are_flagged(self):
-        plan={'resource_changes':[
-            vm('update-csi-disk',['update'],CSI_DISK),
-            vm('update-passthrough',['update'],{'passthrough':[{'file':'/dev/sdb'}]}),
-            vm('update-no-scsi',['update']),
-            vm('update-scsi-cdrom-only',['update'],{'cdrom':[{'iso':'x.iso'}]}),
-            vm('replace-csi-disk',['delete','create'],CSI_DISK),
-            vm('create',['create']),
-            vm('noop-csi-disk',['no-op'],CSI_DISK),
-            {'address':'other','type':'null_resource','change':{'actions':['update'],'before':{}}}]}
-        self.assertEqual(scsi_updates(plan),['update-csi-disk','update-passthrough'])
-        self.assertEqual(scsi_updates({}),[])
+    def k3s_creates(self,*vmids):
+        changes=[vm(a,['delete','create']) for a in (K3S_MASTER,K3S_WORKER,K3S_WORKER1)]
+        for change,vmid in zip(changes,vmids):change['change']['after']['clone'][0]['vm_id']=vmid
+        return {'resource_changes':changes,'variables':{'base_vm_name':{'value':BASE}}}
 
-    def test_cli_reports_without_failing(self):
-        script=ROOT/'scripts/csi_wwn_guard.py'
-        for plan,expect in [({'resource_changes':[vm(WORKER,['update'],CSI_DISK)]},'WARNING: '),({'resource_changes':[]},'No in-place')]:
-            result=subprocess.run([sys.executable,'-I',str(script)],input=json.dumps(plan),text=True,capture_output=True,check=True)
-            self.assertTrue(result.stdout.startswith(expect),result.stdout)
+    def test_k3s_create_checks_clone_source_by_plan(self):
+        order=[]
+        def record(args,**kwargs):
+            order.append(args[0]);return self.run_command(args,**kwargs)
+        self.clone.side_effect=lambda *a,**k:order.append('clone') or 0
+        self.saved_plan();self.plan=self.k3s_creates()
+        with patch('maintenance_apply.subprocess.run',side_effect=record):execute('normal',True,self.lock)
+        # Once per distinct template, by the manifest name, with no root-disk comparison (the clone grows virtio0).
+        self.clone.assert_called_once_with(901,name=BASE)
+        self.assertLess(order.index('clone'),order.index('kubectl'))
+        self.assertIn(['terraform','apply','plan.tfplan'],self.commands)
+        self.clone.reset_mock();self.commands=[];self.plan=self.k3s_creates(901,902)
+        with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):execute('normal',True,self.lock)
+        self.assertEqual(sorted(c.args for c in self.clone.call_args_list),[(901,),(902,)])
+        self.assertTrue(all(c.kwargs=={'name':BASE} for c in self.clone.call_args_list))
 
-    def test_update_without_disks_key_is_flagged(self):
-        # No `disks` key means a provider schema this guard cannot read, so it fails closed.
-        plan={'resource_changes':[{'address':'x','type':'proxmox_vm_qemu','change':{'actions':['update'],'before':{'name':'x'}}}]}
-        self.assertEqual(scsi_updates(plan),['x'])
+    def assert_refused_before_drain(self,pattern):
+        with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):
+            with self.assertRaisesRegex(SystemExit,pattern):execute('normal',True,self.lock)
+        self.assertFalse(any(cmd[0]=='kubectl' or cmd[:2]==['terraform','apply'] for cmd in self.commands))
+        # Nothing has changed yet, so the refusal must not strand the maintenance lock.
+        self.assertFalse((self.lock/'operation.json').exists())
+        self.assertFalse(self.output.exists())
 
-    def test_ack_text_lives_in_the_guard_and_template(self):
-        import yaml
-        text=(ROOT/'.github/workflows/apply.yml').read_text()
-        self.assertFalse(ACK_TEXT in text,'apply.yml repeats ACK_TEXT')
-        self.assertFalse('csi_wwn_ack' in text.lower(),'apply.yml names csi_wwn_ack')
-        doc=yaml.safe_load(text)
-        env=doc['jobs']['apply']['env']
-        self.assertEqual(env['PR_BODY'],'${{ github.event.pull_request.body }}')
-        self.assertEqual(env['ACCEPT_CSI_WWN_LOSS'],'${{ inputs.accept_csi_wwn_loss }}')
-        self.assertIn('accept_csi_wwn_loss',doc[True]['workflow_dispatch']['inputs'])
-        # The body is attacker-controlled text: only env mappings may carry it, never a run script.
-        for job in doc['jobs'].values():
-            for step in job.get('steps',[]):self.assertNotIn('pull_request.body',step.get('run',''))
-        self.assertIn('- [ ] '+ACK_TEXT,(ROOT/'.github/PULL_REQUEST_TEMPLATE.md').read_text())
-        # A skip pattern in the PR body skips apply entirely, so the ack text must not contain one.
-        self.assertNotRegex(ACK_TEXT,r'(?i)\[(skip ci|ci skip|no ci|skip actions|actions skip)\]')
+    def test_k3s_clone_refusal_releases_lock_before_drain(self):
+        self.saved_plan();self.plan=self.k3s_creates();self.clone.return_value=1
+        self.assert_refused_before_drain('clone source 901')
+        self.clone.assert_called_once_with(901,name=BASE)
 
-    def run_plan_step(self,tmp,plan,code):
-        import yaml
-        steps=yaml.safe_load((ROOT/'.github/workflows/validate-and-plan.yml').read_text())['jobs']['validate-and-plan']['steps']
-        self.assertNotIn('Check for VM updates that strip Proxmox CSI wwn',[x.get('name') for x in steps])
-        script=next(x for x in steps if x.get('name')=='Create Terraform plan')['run']
-        bin=tmp/'bin';bin.mkdir();(tmp/'scripts').symlink_to(ROOT/'scripts')
-        (bin/'terraform').write_text('#!/bin/sh\necho "$*" >> calls\n'
-                                     'case "$1" in plan) echo planned; exit %d;; show) cat fixture.json;; esac\n'%code)
-        (bin/'apk').write_text('#!/bin/sh\nexit 0\n')
-        for f in bin.iterdir():f.chmod(0o755)
-        (tmp/'fixture.json').write_text(json.dumps(plan))
-        env={**os.environ,'PATH':str(bin)+os.pathsep+os.environ['PATH']}
-        result=subprocess.run(['sh','-e','-c',script],cwd=tmp,env=env,text=True,capture_output=True)
-        log=(tmp/'plan.log').read_text()
-        self.assertEqual(subprocess.run(['base64','-d',str(tmp/'plan.log.b64')],capture_output=True,text=True,check=True).stdout,log)
-        return result,(tmp/'calls').read_text(),log
+    def test_k3s_plan_without_base_vm_name_is_refused(self):
+        self.saved_plan()
+        # Control: the complete plan applies, so each refusal below comes from the missing input alone.
+        self.plan=self.k3s_creates()
+        with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):execute('normal',True,self.lock)
+        self.assertIn(['terraform','apply','plan.tfplan'],self.commands)
+        no_vars=self.k3s_creates();del no_vars['variables']
+        no_name=self.k3s_creates();del no_name['variables']['base_vm_name']
+        empty_name=self.k3s_creates();empty_name['variables']['base_vm_name']['value']=''
+        no_clone=self.k3s_creates();del no_clone['resource_changes'][1]['change']['after']['clone']
+        for name,plan in [('no variables',no_vars),('no base_vm_name',no_name),('empty base_vm_name',empty_name),
+                          ('create without clone',no_clone)]:
+            with self.subTest(name):
+                self.commands=[];self.output.unlink(missing_ok=True);self.plan=plan
+                self.assert_refused_before_drain('Refusing apply: clone source')
 
-    def test_plan_step_runs_the_guard(self):
-        for code in [1,2]:
-            with self.subTest(code=code),tempfile.TemporaryDirectory() as tmp:
-                result,calls,log=self.run_plan_step(Path(tmp),{'resource_changes':[vm(WORKER,['update'],CSI_DISK)]},code)
-                if code==1:
-                    self.assertNotEqual(result.returncode,0)
-                    self.assertNotIn('show',calls)
-                else:
-                    self.assertEqual(result.returncode,0,result.stderr)
-                    self.assertIn('show -json plan.tfplan',calls)
-                    self.assertIn('WARNING: ',log);self.assertIn(WORKER,log)
+    def test_storage_create_still_checks_root_disk(self):
+        self.storage_plan();self.plan=self.storage_vm(['create'])
+        with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):execute('normal',True,self.lock,workdir='storage')
+        self.clone.assert_called_once_with(902,('local-zfs',4),name='packer-storage-13.7.0-1')
+
+    def test_adoption_violation_refuses_and_releases_lock(self):
+        # The half-built-VM retry: an import whose disk differs from the config (C1).
+        self.plan={'resource_changes':[vm(K3S_MASTER,['update'],importing=True,disk=[{'interface':'virtio0','datastore_id':'vm-pool','size':95}])],
+                   'variables':{'base_vm_name':{'value':BASE}}}
+        for saved in [True,False]:
+            with self.subTest(saved=saved):
+                if saved:self.saved_plan()
+                self.commands=[]
+                with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):
+                    with self.assertRaisesRegex(SystemExit,'(?i)adoption gate'):execute('normal',saved,self.lock)
+                self.assertFalse(any(cmd[0]=='kubectl' or cmd[:2]==['terraform','apply'] for cmd in self.commands))
+                self.assertFalse((self.lock/'operation.json').exists())
+                self.assertFalse(self.output.exists())
+
+    def test_destroy_refused_while_import_blocks_remain(self):
+        # C1: after a destroy, a leftover import of pve/200 would fail the recreate with the cluster gone and the lock held.
+        Path('imports.tf').write_text('import {\n  to = module.master_nodes[0].proxmox_virtual_environment_vm.vm\n  id = "pve/200"\n}\n')
+        import maintenance_apply
+        with patch('maintenance_apply.acquire',wraps=maintenance_apply.acquire) as acquire,\
+                patch('maintenance_apply.subprocess.run',side_effect=self.run_command):
+            with self.assertRaisesRegex(SystemExit,'PR B'):execute('destroy',False,self.lock)
+        acquire.assert_not_called()
+        self.assertEqual(self.commands,[])
+
+    def test_destroy_checks_clone_source_before_destroy(self):
+        locked=[]
+        self.clone.side_effect=lambda *a,**k:locked.append((self.lock/'operation.json').exists()) or 0
+        with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):execute('destroy',False,self.lock)
+        self.clone.assert_called_once_with(901,name=BASE)
+        self.assertEqual(locked,[True])  # after the lock (I6)
+        self.assertIn(['terraform','destroy','-auto-approve'],self.commands)
+        tfvars=(self.root/'terraform.tfvars').read_text()
+        def refuse(setup):
+            self.commands=[];self.clone.reset_mock();self.clone.side_effect=None;self.clone.return_value=0
+            setup()
+            with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):
+                with self.assertRaisesRegex(SystemExit,'clone source'):execute('destroy',False,self.lock)
+            self.assertFalse(any(cmd[:2] in (['terraform','destroy'],['terraform','apply']) for cmd in self.commands))
+            self.assertFalse((self.lock/'operation.json').exists())
+            (self.root/'terraform.tfvars').write_text(tfvars);os.environ['TF_VAR_base_vm_name']=BASE
+        for name,setup in [('failing check',lambda:setattr(self.clone,'return_value',1)),
+                           ('no k3s_template_vmid line',lambda:(self.root/'terraform.tfvars').write_text('master_count = 1\n')),
+                           ('no TF_VAR_base_vm_name',lambda:os.environ.pop('TF_VAR_base_vm_name')),
+                           ('empty TF_VAR_base_vm_name',lambda:os.environ.update(TF_VAR_base_vm_name=''))]:
+            with self.subTest(name):refuse(setup)
 
 class K3sReplaceGuardTests(unittest.TestCase):
     PLAN={'resource_changes':[
         vm(K3S_WORKER,['delete','create']),
         vm(K3S_MASTER,['create','delete']),
-        vm('module.worker_nodes[1].proxmox_vm_qemu.vm',['update']),
-        vm('module.worker_nodes[2].proxmox_vm_qemu.vm',['delete']),
-        vm('module.worker_nodes[3].proxmox_vm_qemu.vm',['create']),
+        vm(K3S_WORKER1,['update']),
+        vm('module.worker_nodes[2].proxmox_virtual_environment_vm.vm',['delete']),
+        vm('module.worker_nodes[3].proxmox_virtual_environment_vm.vm',['create']),
         vm('proxmox_vm_qemu.other',['delete','create']),
-        {'address':'module.worker_nodes[0].null_resource.x','type':'null_resource','change':{'actions':['delete','create']}}]}
+        {'address':'module.worker_nodes[0].null_resource.x','type':'null_resource','change':{'actions':['delete','create']}},
+        {'address':'module.worker_nodes[0].terraform_data.generation','type':'terraform_data','change':{'actions':['delete','create']}},
+        vm('module.worker_nodes[1].proxmox_vm_qemu.vm',['delete','create'],type='proxmox_vm_qemu')]}
 
     def test_only_replaces_of_k3s_vms_are_flagged(self):
         self.assertEqual(k3s_replacements(self.PLAN),[K3S_WORKER,K3S_MASTER])
@@ -425,149 +413,6 @@ class K3sReplaceGuardTests(unittest.TestCase):
         out=run(self.PLAN)
         self.assertTrue(out.startswith('NOTICE: '),out);self.assertIn(K3S_WORKER,out);self.assertIn(K3S_MASTER,out)
         self.assertEqual(run({'resource_changes':[]}).strip(),'No k3s VM replaces.')
-
-def plan_vm(index,actions,vmid,**extra):
-    change=vm('module.worker_nodes[%d].proxmox_vm_qemu.vm'%index,actions)
-    change['change']['before'].update(id='pve/qemu/%d'%vmid,**extra)
-    return change
-PLAN={'resource_changes':[plan_vm(1,['delete','create'],202,cipassword='SECRET'),plan_vm(0,['update'],201),
-                          {'address':'null_resource.x','type':'null_resource','change':{'actions':['delete'],'before':{'id':'x'}}}]}
-STATE={'values':{'root_module':{'resources':[],'child_modules':[
-    {'resources':[{'type':'proxmox_vm_qemu','values':{'id':'pve/qemu/200'}}]},
-    {'resources':[{'type':'proxmox_vm_qemu','values':{'id':'pve/qemu/201'}}],'child_modules':[]}]}}}
-
-class GracefulShutdownTests(WorkflowTests):
-    """Clean guest shutdown before Terraform's hard stop, failing open to today's behaviour."""
-    def setUp(self):
-        super().setUp()
-        self.api=[];self.api_fail=None;self.show=None;self.states={}
-        self.zip_plan(7);self.plan=PLAN
-        for p in [patch('maintenance_apply.pve_request',side_effect=self.pve),patch('maintenance_apply.time.sleep')]:
-            p.start();self.addCleanup(p.stop)
-
-    def run_command(self,args,**kwargs):
-        if args[:2]==['terraform','show']:
-            self.commands.append(args);self.assertTrue(kwargs.get('capture_output'))
-            if self.fail=='terraform show':raise subprocess.CalledProcessError(1,args)
-            if self.show is not None:return subprocess.CompletedProcess(args,0,stdout=self.show)
-            return subprocess.CompletedProcess(args,0,stdout=json.dumps(STATE if len(args)==3 else self.plan))
-        return super().run_command(args,**kwargs)
-
-    def pve(self,method,path,data=None):
-        self.api.append((method,path));self.commands.append(['pve',method,path])
-        self.assertTrue((self.lock/'operation.json').exists())
-        if self.api_fail and self.api_fail in path:raise OSError('HTTP 403')
-        vm=path.split('/')[4]
-        if path.endswith('/shutdown'):self.states[vm]='stopping'
-        if path.endswith('/current'):
-            state=self.states.get(vm,'running')
-            if state=='stopping':self.states[vm]='stopped'
-            return {'status':state if state!='stopping' else 'running'}
-
-    def execute(self,mode,saved=True):
-        with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):
-            return execute(mode,saved,self.lock)
-
-    def index(self,cmd):return self.commands.index(cmd)
-
-    def test_only_deleted_vms_shut_down_after_init_and_before_apply(self):
-        out=io.StringIO()
-        with redirect_stdout(out):self.execute('normal')
-        shut=[p for m,p in self.api if m=='POST']
-        self.assertEqual(shut,['/nodes/pve/qemu/202/status/shutdown'])
-        post=self.index(['pve','POST','/nodes/pve/qemu/202/status/shutdown'])
-        self.assertLess(self.index(['terraform','init']),post)
-        self.assertLess(self.index(['terraform','show','-json','plan.tfplan']),post)
-        self.assertLess(self.commands.index(['pve','GET','/nodes/pve/qemu/202/status/current'],post+1),self.index(['terraform','apply','plan.tfplan']))
-        self.assertIn('202@pve',out.getvalue());self.assertNotIn('SECRET',out.getvalue());self.assertNotIn('::warning',out.getvalue())
-        self.assertFalse((self.lock/'operation.json').exists())
-
-    def test_drain_shuts_down_after_draining(self):
-        self.execute('drain')
-        self.assertLess(self.index(['kubectl','drain','master','--ignore-daemonsets','--delete-emptydir-data','--disable-eviction','--timeout=120s']),
-                        self.index(['pve','POST','/nodes/pve/qemu/202/status/shutdown']))
-
-    def test_destroy_targets_every_vm_in_state_before_destroy(self):
-        self.execute('destroy',False)
-        self.assertEqual(sorted(p for m,p in self.api if m=='POST'),
-                         ['/nodes/pve/qemu/200/status/shutdown','/nodes/pve/qemu/201/status/shutdown'])
-        self.assertLess(self.index(['pve','POST','/nodes/pve/qemu/201/status/shutdown']),self.index(['terraform','destroy','-auto-approve']))
-
-    def test_dispatch_plans_then_shuts_down(self):
-        self.execute('normal',False)
-        self.assertLess(self.index(['terraform','plan','-out=plan.tfplan']),self.index(['pve','POST','/nodes/pve/qemu/202/status/shutdown']))
-        self.assertLess(self.index(['pve','POST','/nodes/pve/qemu/202/status/shutdown']),self.index(['terraform','apply','plan.tfplan']))
-
-    def test_already_stopped_vm_is_not_shut_down(self):
-        self.states['202']='stopped';self.execute('normal')
-        self.assertEqual([p for m,p in self.api if m=='POST'],[])
-
-    def test_every_failure_fails_open_and_still_applies(self):
-        cases={'api error':('normal',dict(api_fail='/shutdown')),
-               'no id':('normal',dict(plan={'resource_changes':[{'type':'proxmox_vm_qemu','change':{'actions':['delete'],'before':{}}}]})),
-               'bad id':('normal',dict(plan={'resource_changes':[{'type':'proxmox_vm_qemu','change':{'actions':['delete'],'before':{'id':'202'}}}]})),
-               'state show fails':('destroy',dict(fail='terraform show')),
-               'bad state json':('destroy',dict(show='not json'))}
-        for name,(mode,setup) in cases.items():
-            with self.subTest(name):
-                self.commands=[];self.api=[];self.states={};self.fail=None;self.api_fail=None;self.show=None;self.plan=PLAN
-                for k,v in setup.items():setattr(self,k,v)
-                out=io.StringIO()
-                with redirect_stdout(out):self.execute(mode,mode!='destroy')
-                self.assertIn('::warning::Graceful shutdown skipped',out.getvalue())
-                self.assertIn(['terraform','apply','-auto-approve' if mode=='destroy' else 'plan.tfplan'],self.commands)
-                self.assertFalse((self.lock/'operation.json').exists())
-
-    def test_timeout_fails_open(self):
-        # The VM never stops and the clock jumps past the deadline.
-        with patch('maintenance_apply.time.monotonic',side_effect=itertools.chain([0],itertools.repeat(1000))),\
-             patch('maintenance_apply.pve_request',side_effect=lambda m,p,d=None:self.api.append((m,p)) or {'status':'running'}):
-            out=io.StringIO()
-            with redirect_stdout(out):self.execute('normal')
-        self.assertIn('TimeoutError: still running: 202@pve',out.getvalue())
-        self.assertIn(['terraform','apply','plan.tfplan'],self.commands)
-
-    def test_failed_apply_restarts_targets_and_keeps_lock(self):
-        self.fail='terraform apply'
-        with self.assertRaises(subprocess.CalledProcessError):self.execute('normal')
-        self.assertGreater(self.index(['pve','POST','/nodes/pve/qemu/202/status/start']),self.index(['terraform','apply','plan.tfplan']))
-        self.assertTrue((self.lock/'operation.json').exists())
-
-    def test_lost_lock_aborts_before_any_api_call(self):
-        def steal(args,**kwargs):
-            if args[:2]==['terraform','show']:(self.lock/'operation.json').write_text('{}')
-            return self.run_command(args,**kwargs)
-        with patch('maintenance_apply.subprocess.run',side_effect=steal):
-            with self.assertRaises(ValueError):execute('normal',True,self.lock)
-        self.assertEqual(self.api,[]);self.assertNotIn(['terraform','apply','plan.tfplan'],self.commands)
-
-
-# The parent's tests use their own fixtures; this class only adds the shutdown cases.
-for _name in dir(WorkflowTests):
-    if _name.startswith('test_') and _name not in GracefulShutdownTests.__dict__:
-        setattr(GracefulShutdownTests,_name,None)
-
-class PveRequestTests(unittest.TestCase):
-    def test_request_shape(self):
-        import maintenance_apply
-        seen={}
-        class Response(io.BytesIO):
-            def __enter__(self):return self
-            def __exit__(self,*a):pass
-        def urlopen(request,context=None,timeout=None):
-            seen.update(url=request.full_url,method=request.get_method(),body=request.data,
-                        auth=request.get_header('Authorization'),verify=context.verify_mode,timeout=timeout)
-            return Response(b'{"data":{"status":"running"}}')
-        env={'PM_API_URL':'https://pve.test:8006/api2/json/','PM_API_TOKEN_ID':'tf@pve!ci','PM_API_TOKEN_SECRET':'s3cret'}
-        with patch.dict(os.environ,env),patch('maintenance_apply.urllib.request.urlopen',side_effect=urlopen):
-            self.assertEqual(maintenance_apply.pve_request('POST',maintenance_apply.vm_status('pve','202')+'/shutdown',{'timeout':240}),
-                             {'status':'running'})
-        self.assertEqual(seen['url'],'https://pve.test:8006/api2/json/nodes/pve/qemu/202/status/shutdown')
-        self.assertEqual((seen['method'],seen['body'],seen['auth']),('POST',b'timeout=240','PVEAPIToken=tf@pve!ci=s3cret'))
-        self.assertEqual(seen['timeout'],30)
-        with patch.dict(os.environ,env),patch('maintenance_apply.urllib.request.urlopen',side_effect=urlopen):
-            maintenance_apply.pve_request('GET','/nodes/pve/qemu/202/status/current')
-        self.assertEqual((seen['method'],seen['body']),('GET',None))
 
 class WiringTests(unittest.TestCase):
     def test_cleanup_deletes_the_plan_of_every_closed_pr_unless_a_rerun_needs_it(self):
@@ -677,26 +522,147 @@ class WiringTests(unittest.TestCase):
                 condition=condition.replace('needs.apply.result',repr(result)).replace('needs.apply.outputs.has_changes',repr(changed))
                 self.assertEqual(eval(condition,{'__builtins__':{}},{}),result=='success' and changed=='true')
 
-    def test_plan_comment_runs_the_replace_guard(self):
+    def run_plan_step(self,tmp,plan,code):
+        """The real `Create Terraform plan` script under sh -e, with a fake terraform and apk and the real scripts."""
         import yaml
-        jobs=yaml.safe_load((ROOT/'.github/workflows/validate-and-plan.yml').read_text())['jobs']['validate-and-plan']
-        script=next(x for x in jobs['steps'] if x.get('name')=='Create Terraform plan')['run']
-        guard=script.index('python3 scripts/k3s_replace_guard.py < plan.json >> plan.log')
+        steps=yaml.safe_load((ROOT/'.github/workflows/validate-and-plan.yml').read_text())['jobs']['validate-and-plan']['steps']
+        self.assertNotIn('Check for VM updates that strip Proxmox CSI wwn',[x.get('name') for x in steps])
+        script=next(x for x in steps if x.get('name')=='Create Terraform plan')['run']
+        bin=tmp/'bin';bin.mkdir();(tmp/'scripts').symlink_to(ROOT/'scripts')
+        (bin/'terraform').write_text('#!/bin/sh\necho "$*" >> calls\n'
+                                     'case "$1" in plan) echo planned; exit %d;; show) cat fixture.json;; esac\n'%code)
+        (bin/'apk').write_text('#!/bin/sh\nexit 0\n')
+        for f in bin.iterdir():f.chmod(0o755)
+        (tmp/'fixture.json').write_text(json.dumps(plan))
+        # bpg_env.sh exits 1 without an SSH key; the step reports the gate through $GITHUB_OUTPUT.
+        env={**os.environ,'PATH':str(bin)+os.pathsep+os.environ['PATH'],'GITHUB_OUTPUT':str(tmp/'github_output'),
+             'TF_VAR_ssh_pub_key':'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA offline-fixture'}
+        for key in [k for k in env if k.startswith(('PM_','PROXMOX_VE_'))]:env.pop(key)
+        result=subprocess.run(['sh','-e','-c',script],cwd=tmp,env=env,text=True,capture_output=True)
+        log=(tmp/'plan.log').read_text()
+        self.assertEqual(subprocess.run(['base64','-d',str(tmp/'plan.log.b64')],capture_output=True,text=True,check=True).stdout,log)
+        output=(tmp/'github_output').read_text() if (tmp/'github_output').exists() else ''
+        return result,(tmp/'calls').read_text(),log,output
+
+    def plan_step(self):
+        import yaml
+        doc=yaml.safe_load((ROOT/'.github/workflows/validate-and-plan.yml').read_text())
+        steps=doc['jobs']['validate-and-plan']['steps']
+        return doc,steps,next(x for x in steps if x.get('name')=='Create Terraform plan')
+
+    def test_plan_step_runs_the_guard(self):
+        adoption_drift={'resource_changes':[vm(K3S_MASTER,['update'],importing=True,disk=[{'interface':'virtio0','datastore_id':'vm-pool','size':95}])]}
+        for code,plan,gate in [(1,{'resource_changes':[]},None),(2,{'resource_changes':[]},'0'),(2,adoption_drift,'1')]:
+            with self.subTest(code=code,gate=gate),tempfile.TemporaryDirectory() as tmp:
+                result,calls,log,output=self.run_plan_step(Path(tmp),plan,code)
+                if code==1:
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertNotIn('show',calls)
+                    continue
+                # A failing gate does not end this step: the upload is skipped and a later step fails the job.
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertIn('show -json plan.tfplan',calls)
+                self.assertIn('gate=%s'%gate,output.splitlines())
+                self.assertIn('Adoption gate: OK' if gate=='0' else 'ADOPTION GATE: ',log)
+                self.assertFalse((Path(tmp)/'plan.json').exists())
+
+    def test_plan_comment_runs_the_replace_guard(self):
+        _,steps,step=self.plan_step()
+        script=step['run']
+        guard=script.index('python3 scripts/k3s_replace_guard.py < plan.json')
         self.assertLess(script.index('terraform show -json plan.tfplan > plan.json'),guard)
         self.assertLess(guard,script.rindex('base64 plan.log > plan.log.b64'))
         # plan.json holds prior state (cloud-init secrets) on a persistent self-hosted workspace.
-        cleanup=next(x for x in jobs['steps'] if x.get('name')=='Remove saved plan from the runner workspace')
+        cleanup=next(x for x in steps if x.get('name')=='Remove saved plan from the runner workspace')
         self.assertIn('plan.json',cleanup['run'].split())
         for plan,expect in [(K3S_REPLACE,'NOTICE: this plan replaces k3s VMs ('+K3S_WORKER+')'),({'resource_changes':[]},'No k3s VM replaces.')]:
             with self.subTest(expect=expect),tempfile.TemporaryDirectory() as tmp:
-                result,_,log=CsiWwnGuardTests.run_plan_step(self,Path(tmp),plan,2)
+                result,_,log,_=self.run_plan_step(Path(tmp),plan,2)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertIn(expect,log)
                 self.assertFalse((Path(tmp)/'plan.json').exists())
-        # No pipe into tee: a guard crash must fail the step, not leave a comment without the D41 line.
+        # No pipe into tee (5.11): a guard crash must fail the step, not leave a comment without the D41 line.
         with tempfile.TemporaryDirectory() as tmp:
-            result,_,log=CsiWwnGuardTests.run_plan_step(self,Path(tmp),{'resource_changes':[{'address':K3S_WORKER,'type':'proxmox_vm_qemu'}]},2)
+            result,_,log,_=self.run_plan_step(Path(tmp),{'resource_changes':[{'address':K3S_WORKER,'type':'proxmox_virtual_environment_vm'}]},2)
             self.assertNotEqual(result.returncode,0)
+
+    def workflows(self):
+        import yaml
+        return {name:yaml.safe_load((ROOT/'.github/workflows'/name).read_text()) for name in ('validate-and-plan.yml','apply.yml','drift.yml')}
+
+    def test_no_workflow_names_the_wwn_guard(self):
+        for workflow in (ROOT/'.github/workflows').glob('*.y*ml'):
+            for word in ['csi_wwn_guard','ACCEPT_CSI_WWN_LOSS','accept_csi_wwn_loss']:
+                self.assertFalse(word in workflow.read_text(),workflow.name+' names '+word)
+
+    def test_pr_body_never_reaches_a_run_script(self):
+        # The body is attacker-controlled text: only env mappings may carry it, never a run script.
+        import yaml
+        for workflow in (ROOT/'.github/workflows').glob('*.y*ml'):
+            for job in yaml.safe_load(workflow.read_text())['jobs'].values():
+                for step in job.get('steps',[]):self.assertNotIn('pull_request.body',step.get('run',''),workflow.name)
+
+    def test_k3s_terraform_steps_source_bpg_env(self):
+        docs=self.workflows()
+        def step(workflow,match):
+            found=[s for j in docs[workflow]['jobs'].values() for s in j.get('steps',[]) if match(s.get('name',''))]
+            self.assertEqual(len(found),1,(workflow,found));return found[0]['run']
+        for workflow,match,command,alpine in [
+                ('validate-and-plan.yml',lambda n:n=='Create Terraform plan','terraform plan',True),
+                ('drift.yml',lambda n:n=='Check for drift','terraform plan',True),
+                ('apply.yml',lambda n:n.startswith('Acquire ownership'),'scripts/maintenance_apply.py',False)]:
+            with self.subTest(workflow=workflow):
+                script=step(workflow,match)
+                source=script.index('. scripts/bpg_env.sh')
+                self.assertLess(source,script.index(command))
+                # bpg_env.sh needs python3, which the Alpine terraform image lacks.
+                if alpine:self.assertLess(script.index('apk add --no-cache python3'),source)
+
+    def test_plan_step_gates_the_saved_plan(self):
+        doc,steps,step=self.plan_step()
+        script=step['run'];names=[x.get('name','') for x in steps]
+        self.assertEqual(step.get('id'),'plan')
+        # Busybox sh: no pipefail and no PIPESTATUS.
+        for word in ['PIPESTATUS','pipefail']:self.assertNotIn(word,script)
+        self.assertIn('python3 scripts/adoption_gate.py --root . < plan.json',script)
+        output=[n for n,line in enumerate(script.splitlines()) if 'gate=' in line and 'GITHUB_OUTPUT' in line]
+        self.assertEqual(len(output),1,script)
+        self.assertLess(output[0],max(n for n,line in enumerate(script.splitlines()) if line.strip()=='base64 plan.log > plan.log.b64'))
+        condition=lambda name:' '.join(str(steps[names.index(name)].get('if','')).split())
+        self.assertEqual(condition('Upload Terraform plan and exitcode to S3'),"steps.plan.outputs.gate == '0'")
+        remove='Remove the k3s plan from S3 after a failed adoption gate'
+        self.assertEqual(condition(remove),"steps.plan.outputs.gate != '0'")
+        aws=next(n for n in names if n.startswith('Install AWS CLI and bash'))
+        self.assertLess(names.index(aws),names.index(remove))
+        text=json.dumps(steps[names.index(remove)])
+        for word in ['aws s3 rm','plan.tfplan','plan.exitcode']:self.assertIn(word,text)
+        fail='Fail on the adoption gate'
+        self.assertEqual(condition(fail),"steps.plan.outputs.gate != '0'")
+        self.assertEqual(steps[names.index(fail)]['run'].strip(),'exit 1')
+        self.assertLess(names.index('Upload plan log artifact'),names.index(fail))
+        self.assertEqual(names.index(fail)+1,names.index('Remove saved plan from the runner workspace'))
+        self.assertIn('!cancelled()',str(doc['jobs']['comment'].get('if','')))
+        cleanup=steps[names.index('Remove saved plan from the runner workspace')]['run'].split()
+        for path in ['plan.json','gate.log']:self.assertIn(path,cleanup)
+
+    def test_terraform_versions_are_one(self):
+        # A lone bump leaves the plan image and the apply binary apart; terraform refuses a saved plan another version made.
+        versions=[]
+        for workflow,doc in self.workflows().items():
+            for name,job in doc['jobs'].items():
+                image=job.get('container',{})
+                image=image.get('image','') if isinstance(image,dict) else image
+                if str(image).startswith('hashicorp/terraform'):
+                    versions.append((workflow,name,image.partition(':')[2] or 'latest'))
+                for step in job.get('steps',[]):
+                    if str(step.get('uses','')).startswith('hashicorp/setup-terraform'):
+                        versions.append((workflow,name,str((step.get('with') or {}).get('terraform_version','unpinned')).lstrip('v')))
+        self.assertGreaterEqual(len(versions),4,versions)
+        self.assertEqual(len({v for _,_,v in versions}),1,versions)
+
+    def test_maintenance_tests_run_the_adoption_gate_tests(self):
+        jobs=self.workflows()['validate-and-plan.yml']['jobs']
+        self.assertIn('python3 scripts/tests/test-adoption-gate.py',[s.get('run') for s in jobs['maintenance-tests']['steps']])
 
     def test_lock_helper_comes_from_ansible_main(self):
         # Same helper as ansible's deploy/storage workflows: ansible main, never this run's or a feature branch's copy.
@@ -708,4 +674,4 @@ class WiringTests(unittest.TestCase):
         for name,w in helpers:
             self.assertEqual((w['repository'],w['ref'],w['persist-credentials']),('Starktastic-Homelab/ansible','main',False),name)
 
-if __name__=='__main__':unittest.main()
+if __name__=='__main__':unittest.main(verbosity=2)

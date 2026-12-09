@@ -4,7 +4,7 @@ output "master_nodes" {
     for idx, node in module.master_nodes : {
       vm_id = node.vm_id
       name  = node.name
-      ips   = local.master_ipconfigs[idx]
+      ips   = [for ip in local.master_ip_configs[idx] : ip.address]
     }
   ]
 }
@@ -15,7 +15,7 @@ output "worker_nodes" {
     for idx, node in module.worker_nodes : {
       vm_id = node.vm_id
       name  = node.name
-      ips   = local.worker_ipconfigs[idx]
+      ips   = [for ip in local.worker_ip_configs[idx] : ip.address]
     }
   ]
 }

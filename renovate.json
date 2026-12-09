@@ -3,12 +3,18 @@
   "extends": ["config:recommended"],
   "packageRules": [
     {
+      "description": "One PR for both roots, never automerged: a bpg bump changes how the imported k3s VMs are read (ADR 0017 D50).",
       "matchDatasources": ["terraform-provider"],
-      "matchDepTypes": ["required_provider"],
-      "matchPackageNames": ["telmate/proxmox"],
-      "rangeStrategy": "bump",
-      "enabled": true,
-      "versioning": "loose"
+      "matchPackageNames": ["bpg/proxmox"],
+      "groupName": "bpg/proxmox",
+      "automerge": false
+    },
+    {
+      "description": "The plan image and the setup-terraform pins move together: terraform refuses a saved plan made by another version.",
+      "matchDatasources": ["docker", "github-releases"],
+      "matchPackageNames": ["hashicorp/terraform"],
+      "groupName": "hashicorp/terraform",
+      "automerge": false
     }
   ]
 }

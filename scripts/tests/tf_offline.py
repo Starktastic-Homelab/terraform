@@ -17,11 +17,12 @@ ENV.update(PROXMOX_VE_ENDPOINT='https://127.0.0.1:1/',
            PM_API_TOKEN_SECRET='unused-test-placeholder', PM_TLS_INSECURE='true')
 
 
-def prepare(src, dst, plugin_dir=None, override=''):
-    """Copy src's *.tf (and modules/) to dst, add the offline override, and init there."""
+def prepare(src, dst, plugin_dir=None, override='', exclude=()):
+    """Copy src's *.tf (and modules/) to dst, except the root file names in exclude, add the offline override, and init."""
     src, dst = Path(src), Path(dst)
     for source in src.glob('*.tf'):
-        shutil.copy(source, dst / source.name)
+        if source.name not in exclude:
+            shutil.copy(source, dst / source.name)
     if (src / 'modules').is_dir():
         shutil.copytree(src / 'modules', dst / 'modules')
     (dst / 'zz_offline_override.tf').write_text('terraform {\n  backend "local" {}\n}\n' + override)

@@ -8,14 +8,37 @@ variable "name" {
   description = "Name of the VM"
 }
 
+variable "description" {
+  type        = string
+  description = "PVE description (the live VMs carry telmate's default)"
+  default     = "Managed by Terraform."
+}
+
 variable "target_node" {
   type        = string
   description = "Target Proxmox node for the VM"
 }
 
-variable "clone" {
+variable "template_vmid" {
+  type        = number
+  description = "VMID of the template to clone; only a create reads it"
+}
+
+variable "template_name" {
   type        = string
-  description = "Name of the base VM/template to clone"
+  description = "Name of the template (the Packer manifest vm_name); a change rebuilds the VM"
+}
+
+variable "rebuild_nonce" {
+  type        = number
+  description = "Bump to rebuild the VM when nothing else changed (after a failed replace, ADR 0017 D50(i))"
+  default     = 0
+}
+
+variable "started" {
+  type        = bool
+  description = "Start the VM, and start it at host boot"
+  default     = true
 }
 
 variable "machine" {
@@ -36,9 +59,10 @@ variable "scsihw" {
   default     = "virtio-scsi-pci"
 }
 
-variable "os_type" {
-  type    = string
-  default = "cloud-init"
+variable "ostype" {
+  type        = string
+  description = "PVE guest OS type"
+  default     = "l26"
 }
 
 variable "ciuser" {
@@ -46,16 +70,9 @@ variable "ciuser" {
   description = "Username for cloud-init"
 }
 
-variable "cipassword" {
-  type        = string
-  description = "Password for cloud-init user (optional)"
-  default     = null
-  sensitive   = true
-}
-
-variable "sshkeys" {
-  type        = string
-  description = "SSH public key(s) for cloud-init"
+variable "keys" {
+  type        = list(string)
+  description = "SSH public keys for cloud-init"
   sensitive   = true
 }
 
@@ -67,7 +84,7 @@ variable "cpu_type" {
 
 variable "network_bridges" {
   type        = list(string)
-  description = "List of network bridges"
+  description = "One NIC per bridge, in NIC order (a worker's storage NIC last)"
   default     = ["vmbr0"]
 }
 
@@ -77,14 +94,27 @@ variable "network_queues" {
   default     = null
 }
 
+variable "ip_configs" {
+  type = list(object({
+    address = string
+    gateway = optional(string)
+  }))
+  description = "One cloud-init IPv4 config per NIC, in NIC order"
+}
+
+variable "nameserver" {
+  type        = string
+  description = "Default DNS nameserver"
+}
+
 variable "cloudinit_storage" {
   type        = string
   description = "Storage location for cloud-init disk"
 }
 
 variable "os_disk_size" {
-  type        = string
-  description = "Size of the OS disk (e.g., '32G')"
+  type        = number
+  description = "Size of the OS disk in GiB"
 }
 
 variable "os_storage" {
@@ -93,7 +123,7 @@ variable "os_storage" {
 }
 
 variable "tags" {
-  type        = string
+  type        = list(string)
   description = "Tags for the VM"
 }
 
@@ -107,53 +137,19 @@ variable "memory" {
   description = "Memory size in MB"
 }
 
-variable "ipconfigs" {
-  type        = list(string)
-  description = "List of ipconfig strings per interface"
-  default     = ["ip=dhcp,ip6=dhcp"]
-}
-
-variable "nameserver" {
+variable "pci_mapping" {
   type        = string
-  description = "Default DNS nameserver"
+  description = "PVE PCI resource mapping passed through as hostpci0; null adds none"
+  default     = null
 }
 
-variable "pci_devices" {
-  description = "PCI Passthrough Devices"
-  type = list(object({
-    host   = string
-    pcie   = bool
-    rombar = bool
-  }))
-  default = []
-}
-
-variable "usb_devices" {
-  description = "USB Passthrough Devices (via Proxmox USB mappings)"
-  type = list(object({
-    mapping_id = string
-    usb3       = optional(bool, false)
-  }))
-  default = []
-}
-
-variable "control_plane_uuids" {
-  description = "Single control-plane incarnation required by a worker; null disables coordinated rebuilding"
-  type        = list(string)
+variable "control_plane_incarnation" {
+  type        = string
+  description = "The control-plane VM's first MAC, which a worker rebuilds on; null disables coordinated rebuilding"
   default     = null
 
   validation {
-    condition = var.control_plane_uuids == null ? true : (
-      length(var.control_plane_uuids) == 1 && alltrue([
-        for uuid in var.control_plane_uuids : can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", uuid))
-      ])
-    )
-    error_message = "Coordinated rebuilding requires exactly one control-plane VM with a nonempty SMBIOS UUID."
+    condition     = var.control_plane_incarnation == null || can(regex("^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$", var.control_plane_incarnation))
+    error_message = "Coordinated rebuilding requires the control-plane VM's MAC address."
   }
-}
-
-variable "pool" {
-  description = "Existing external Proxmox resource pool; membership follows VM creation"
-  type        = string
-  default     = null
 }

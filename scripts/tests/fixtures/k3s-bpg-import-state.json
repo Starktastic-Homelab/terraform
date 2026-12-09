@@ -1,0 +1,2692 @@
+{
+  "about": [
+    "bpg/proxmox 0.125.2 state of VMs 200-202 as import + Read would write it (Task 5.13, ADR 0017 D50).",
+    "Derived from the read-only qm config capture of 2026-12-09 and bpg v0.125.2 source by two independent derivations, reconciled (evidence/5.13/derive-final.json); cites are into the bpg v0.125.2 tree. Never generated from this repo's module.",
+    "value is JSON text. Edit a row only with a new cite.",
+    "Ruling R5 (2026-12-09): the SSH key and MACs are offline placeholders, not the live values; the cohort test passes the same key as ssh_pub_keys, and no config sets a MAC."
+  ],
+  "rows": [
+    {
+      "vm": "vm200",
+      "path": "id",
+      "value": "\"200\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5676"
+    },
+    {
+      "vm": "vm200",
+      "path": "vm_id",
+      "value": "200",
+      "cite": "proxmoxtf/resource/vm/vm.go:5677"
+    },
+    {
+      "vm": "vm200",
+      "path": "node_name",
+      "value": "\"pve\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:1812 (importer, from import id pve/<vmid>), proxmoxtf/resource/vm/vm.go:5679"
+    },
+    {
+      "vm": "vm200",
+      "path": "name",
+      "value": "\"kube-master-01\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5886 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "description",
+      "value": "\"Managed by Terraform.\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5793 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "acpi",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5756 (no acpi line in capture)"
+    },
+    {
+      "vm": "vm200",
+      "path": "kvm_arguments",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5770"
+    },
+    {
+      "vm": "vm200",
+      "path": "bios",
+      "value": "\"seabios\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5780 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "hook_script_file_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5808"
+    },
+    {
+      "vm": "vm200",
+      "path": "on_boot",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5816 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "boot_order",
+      "value": "[\"virtio0\"]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5827; proxmox/nodes/vms/custom_boot.go:45"
+    },
+    {
+      "vm": "vm200",
+      "path": "tags",
+      "value": "[\"k3s\", \"master\"]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5847 (split ';', sorted)"
+    },
+    {
+      "vm": "vm200",
+      "path": "hotplug",
+      "value": "\"network,disk,usb\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5853 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "keyboard_layout",
+      "value": "\"en-us\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5864 (no keyboard line)"
+    },
+    {
+      "vm": "vm200",
+      "path": "machine",
+      "value": "\"q35\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5874 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "protection",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5901 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "tablet_device",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5917 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "template",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5934 (no template line)"
+    },
+    {
+      "vm": "vm200",
+      "path": "started",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:4430 (status running; capture 'qemu vms' list shows running)"
+    },
+    {
+      "vm": "vm200",
+      "path": "scsi_hardware",
+      "value": "\"virtio-scsi-pci\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5611 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "pool_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5421 (no pool line; findPoolForVM result not in capture)"
+    },
+    {
+      "vm": "vm200",
+      "path": "agent[0].enabled",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:4468 + proxmox/nodes/vms/custom_agent.go:70"
+    },
+    {
+      "vm": "vm200",
+      "path": "agent[0].timeout",
+      "value": "\"15m\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4491 (dvAgentTimeout)"
+    },
+    {
+      "vm": "vm200",
+      "path": "agent[0].trim",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:4478"
+    },
+    {
+      "vm": "vm200",
+      "path": "agent[0].type",
+      "value": "\"virtio\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4498 (dvAgentType)"
+    },
+    {
+      "vm": "vm200",
+      "path": "agent[0].wait_for_ip",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4519 (key not written; SDK zero value)"
+    },
+    {
+      "vm": "vm200",
+      "path": "amd_sev",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4587"
+    },
+    {
+      "vm": "vm200",
+      "path": "audio_device",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4626"
+    },
+    {
+      "vm": "vm200",
+      "path": "cdrom",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4667 (ide2 is cloud-init, skipped by findExistingCDROM proxmoxtf/resource/vm/vm.go:1966; ide3 absent)"
+    },
+    {
+      "vm": "vm200",
+      "path": "numa",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4742"
+    },
+    {
+      "vm": "vm200",
+      "path": "usb",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5022"
+    },
+    {
+      "vm": "vm200",
+      "path": "virtiofs",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5071"
+    },
+    {
+      "vm": "vm200",
+      "path": "serial_device",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5451"
+    },
+    {
+      "vm": "vm200",
+      "path": "smbios",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5516 -> proxmoxtf/resource/vm/vm.go:5725-5734 default branch: uuid-only smbios1 equals defaults, block never set"
+    },
+    {
+      "vm": "vm200",
+      "path": "startup",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5552"
+    },
+    {
+      "vm": "vm200",
+      "path": "vga",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5602"
+    },
+    {
+      "vm": "vm200",
+      "path": "watchdog",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5657"
+    },
+    {
+      "vm": "vm200",
+      "path": "clone",
+      "value": "[]",
+      "cite": "never written by Read/Importer (Read only d.Get's it)"
+    },
+    {
+      "vm": "vm200",
+      "path": "efi_disk",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4809 (EFIDisk nil -> never written)"
+    },
+    {
+      "vm": "vm200",
+      "path": "tpm_state",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4870 (TPMState nil -> never written)"
+    },
+    {
+      "vm": "vm200",
+      "path": "rng",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4897 (RNGDevice nil -> never written)"
+    },
+    {
+      "vm": "vm200",
+      "path": "cpu[0].architecture",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4678"
+    },
+    {
+      "vm": "vm200",
+      "path": "cpu[0].cores",
+      "value": "4",
+      "cite": "proxmoxtf/resource/vm/vm.go:4682 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "cpu[0].flags",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4763"
+    },
+    {
+      "vm": "vm200",
+      "path": "cpu[0].hotplugged",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/vm.go:4692"
+    },
+    {
+      "vm": "vm200",
+      "path": "cpu[0].limit",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/vm.go:4699"
+    },
+    {
+      "vm": "vm200",
+      "path": "cpu[0].numa",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:4703 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "cpu[0].sockets",
+      "value": "1",
+      "cite": "proxmoxtf/resource/vm/vm.go:4747 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "cpu[0].type",
+      "value": "\"host\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4766 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "cpu[0].units",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/vm.go:4776"
+    },
+    {
+      "vm": "vm200",
+      "path": "cpu[0].affinity",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4782"
+    },
+    {
+      "vm": "vm200",
+      "path": "memory[0].dedicated",
+      "value": "12288",
+      "cite": "proxmoxtf/resource/vm/vm.go:5333 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "memory[0].floating",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/vm.go:5339 + capture (balloon)"
+    },
+    {
+      "vm": "vm200",
+      "path": "memory[0].shared",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/vm.go:5347"
+    },
+    {
+      "vm": "vm200",
+      "path": "memory[0].hugepages",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5353"
+    },
+    {
+      "vm": "vm200",
+      "path": "memory[0].keep_hugepages",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5359"
+    },
+    {
+      "vm": "vm200",
+      "path": "operating_system[0].type",
+      "value": "\"l26\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5402 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].interface",
+      "value": "\"virtio0\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:470"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].datastore_id",
+      "value": "\"vm-pool\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:429 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].path_in_datastore",
+      "value": "\"vm-200-disk-0\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:430 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].file_format",
+      "value": "\"raw\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:435 (InferFormatFromVolume: no extension -> raw, proxmoxtf/resource/vm/disk/disk.go:844)"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].file_id",
+      "value": "\"\"",
+      "cite": "not written by disk.Read (FileID nil); SDK zero value"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].import_from",
+      "value": "\"\"",
+      "cite": "not written by disk.Read (ImportFrom nil); SDK zero value"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].size",
+      "value": "96",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:471 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].aio",
+      "value": "\"io_uring\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:476 (dvDiskAIO)"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].backup",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:482"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].iothread",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:486 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].queues",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:494"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].replicate",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:498 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].serial",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:506"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].ssd",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:512"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].discard",
+      "value": "\"on\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:516 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].cache",
+      "value": "\"none\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:524 (dvDiskCache)"
+    },
+    {
+      "vm": "vm200",
+      "path": "disk[0].speed",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:587"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[0].bridge",
+      "value": "\"vmbr0\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:153 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[0].enabled",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/network/network.go:154; proxmox/nodes/vms/custom_network_device.go:177"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[0].disconnected",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:155"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[0].firewall",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:156 (no firewall= in capture)"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[0].mac_address",
+      "value": "\"02:00:00:00:00:00\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:157 + capture; ruling R5: locally administered placeholder, not the live MAC (Computed, never in config)"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[0].model",
+      "value": "\"virtio\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:158 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[0].queues",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:159 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[0].rate_limit",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:160"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[0].vlan_id",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:161"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[0].mtu",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:162"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[0].trunks",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:163"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[1].bridge",
+      "value": "\"vmbr1\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:153 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[1].enabled",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/network/network.go:154; proxmox/nodes/vms/custom_network_device.go:177"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[1].disconnected",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:155"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[1].firewall",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:156 (no firewall= in capture)"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[1].mac_address",
+      "value": "\"02:00:00:00:00:01\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:157 + capture; ruling R5: locally administered placeholder, not the live MAC (Computed, never in config)"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[1].model",
+      "value": "\"virtio\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:158 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[1].queues",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:159 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[1].rate_limit",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:160"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[1].vlan_id",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:161"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[1].mtu",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:162"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_device[1].trunks",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:163"
+    },
+    {
+      "vm": "vm200",
+      "path": "mac_addresses",
+      "value": "[]",
+      "cite": "agent-derived, Computed only: Read fills it from the guest agent (network.go:196-256), unknowable offline; seeded with the [] Read stores when the agent query fails (network.go:235-241); never a plan diff (ComputedIf, network/schema.go:176-195)"
+    },
+    {
+      "vm": "vm200",
+      "path": "ipv4_addresses",
+      "value": "[]",
+      "cite": "agent-derived, Computed only: Read fills it from the guest agent (network.go:196-256), unknowable offline; seeded with the [] Read stores when the agent query fails (network.go:235-241); never a plan diff (ComputedIf, network/schema.go:176-195)"
+    },
+    {
+      "vm": "vm200",
+      "path": "ipv6_addresses",
+      "value": "[]",
+      "cite": "agent-derived, Computed only: Read fills it from the guest agent (network.go:196-256), unknowable offline; seeded with the [] Read stores when the agent query fails (network.go:235-241); never a plan diff (ComputedIf, network/schema.go:176-195)"
+    },
+    {
+      "vm": "vm200",
+      "path": "network_interface_names",
+      "value": "[]",
+      "cite": "agent-derived, Computed only: Read fills it from the guest agent (network.go:196-256), unknowable offline; seeded with the [] Read stores when the agent query fails (network.go:235-241); never a plan diff (ComputedIf, network/schema.go:176-195)"
+    },
+    {
+      "vm": "vm200",
+      "path": "hostpci",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4984 (no hostpciN)"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].interface",
+      "value": "\"ide2\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5088 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].datastore_id",
+      "value": "\"local-zfs\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5089 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].file_format",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5091-5097 (no format, no extension -> key not written; SDK zero value)"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].dns[0].domain",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5108 (no searchdomain)"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].dns[0].servers",
+      "value": "[\"10.9.9.1\"]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5113 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].ip_config[0].ipv4[0].address",
+      "value": "\"10.9.9.50/24\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5145 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].ip_config[0].ipv4[0].gateway",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5151/5153 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].ip_config[0].ipv6",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5182"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].ip_config[1].ipv4[0].address",
+      "value": "\"10.9.8.50/24\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5145 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].ip_config[1].ipv4[0].gateway",
+      "value": "\"10.9.8.1\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5151/5153 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].ip_config[1].ipv6",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5182"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].user_account[0].keys",
+      "value": "[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA offline-fixture\"]",
+      "cite": "vm.go:5197-5201; proxmox/nodes/vms/custom_cloud_init.go:203-216 (QueryUnescape, TrimSpace, split \\n) applied to capture qm-config-before.txt sshkeys (200:31, 201:68, 202:105); decode re-checked equal for all three; ruling R5: the offline test key (as test-storage-root.py), which the cohort test passes as ssh_pub_keys"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].user_account[0].password",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5221 (no cipassword) SENSITIVE"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].user_account[0].username",
+      "value": "\"debian\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5225 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].user_data_file_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5260 (no cicustom)"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].vendor_data_file_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5260 (no cicustom)"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].network_data_file_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5260 (no cicustom)"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].meta_data_file_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5260 (no cicustom)"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].type",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5269 (no citype)"
+    },
+    {
+      "vm": "vm200",
+      "path": "initialization[0].upgrade",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5273 + capture"
+    },
+    {
+      "vm": "vm200",
+      "path": "migrate",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5682 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm200",
+      "path": "timeout_clone",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5683 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm200",
+      "path": "timeout_create",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5684 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm200",
+      "path": "timeout_migrate",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5685 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm200",
+      "path": "timeout_reboot",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5686 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm200",
+      "path": "timeout_shutdown_vm",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5687 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm200",
+      "path": "timeout_start_vm",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5688 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm200",
+      "path": "timeout_stop_vm",
+      "value": "300",
+      "cite": "proxmoxtf/resource/vm/vm.go:5689 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm200",
+      "path": "timeout_move_disk",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5690 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm200",
+      "path": "stop_on_destroy",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5691 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm200",
+      "path": "purge_on_destroy",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5692 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm200",
+      "path": "delete_unreferenced_disks_on_destroy",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5693 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm200",
+      "path": "reboot_after_update",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5694 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm200",
+      "path": "reboot",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5695 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm201",
+      "path": "id",
+      "value": "\"201\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5676"
+    },
+    {
+      "vm": "vm201",
+      "path": "vm_id",
+      "value": "201",
+      "cite": "proxmoxtf/resource/vm/vm.go:5677"
+    },
+    {
+      "vm": "vm201",
+      "path": "node_name",
+      "value": "\"pve\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:1812 (importer, from import id pve/<vmid>), proxmoxtf/resource/vm/vm.go:5679"
+    },
+    {
+      "vm": "vm201",
+      "path": "name",
+      "value": "\"kube-worker-01\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5886 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "description",
+      "value": "\"Managed by Terraform.\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5793 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "acpi",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5756 (no acpi line in capture)"
+    },
+    {
+      "vm": "vm201",
+      "path": "kvm_arguments",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5770"
+    },
+    {
+      "vm": "vm201",
+      "path": "bios",
+      "value": "\"seabios\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5780 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "hook_script_file_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5808"
+    },
+    {
+      "vm": "vm201",
+      "path": "on_boot",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5816 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "boot_order",
+      "value": "[\"virtio0\"]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5827; proxmox/nodes/vms/custom_boot.go:45"
+    },
+    {
+      "vm": "vm201",
+      "path": "tags",
+      "value": "[\"k3s\", \"worker\"]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5847 (split ';', sorted)"
+    },
+    {
+      "vm": "vm201",
+      "path": "hotplug",
+      "value": "\"network,disk,usb\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5853 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "keyboard_layout",
+      "value": "\"en-us\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5864 (no keyboard line)"
+    },
+    {
+      "vm": "vm201",
+      "path": "machine",
+      "value": "\"q35\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5874 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "protection",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5901 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "tablet_device",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5917 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "template",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5934 (no template line)"
+    },
+    {
+      "vm": "vm201",
+      "path": "started",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:4430 (status running; capture 'qemu vms' list shows running)"
+    },
+    {
+      "vm": "vm201",
+      "path": "scsi_hardware",
+      "value": "\"virtio-scsi-pci\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5611 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "pool_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5421 (no pool line; findPoolForVM result not in capture)"
+    },
+    {
+      "vm": "vm201",
+      "path": "agent[0].enabled",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:4468 + proxmox/nodes/vms/custom_agent.go:70"
+    },
+    {
+      "vm": "vm201",
+      "path": "agent[0].timeout",
+      "value": "\"15m\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4491 (dvAgentTimeout)"
+    },
+    {
+      "vm": "vm201",
+      "path": "agent[0].trim",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:4478"
+    },
+    {
+      "vm": "vm201",
+      "path": "agent[0].type",
+      "value": "\"virtio\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4498 (dvAgentType)"
+    },
+    {
+      "vm": "vm201",
+      "path": "agent[0].wait_for_ip",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4519 (key not written; SDK zero value)"
+    },
+    {
+      "vm": "vm201",
+      "path": "amd_sev",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4587"
+    },
+    {
+      "vm": "vm201",
+      "path": "audio_device",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4626"
+    },
+    {
+      "vm": "vm201",
+      "path": "cdrom",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4667 (ide2 is cloud-init, skipped by findExistingCDROM proxmoxtf/resource/vm/vm.go:1966; ide3 absent)"
+    },
+    {
+      "vm": "vm201",
+      "path": "numa",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4742"
+    },
+    {
+      "vm": "vm201",
+      "path": "usb",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5022"
+    },
+    {
+      "vm": "vm201",
+      "path": "virtiofs",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5071"
+    },
+    {
+      "vm": "vm201",
+      "path": "serial_device",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5451"
+    },
+    {
+      "vm": "vm201",
+      "path": "smbios",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5516 -> proxmoxtf/resource/vm/vm.go:5725-5734 default branch: uuid-only smbios1 equals defaults, block never set"
+    },
+    {
+      "vm": "vm201",
+      "path": "startup",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5552"
+    },
+    {
+      "vm": "vm201",
+      "path": "vga",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5602"
+    },
+    {
+      "vm": "vm201",
+      "path": "watchdog",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5657"
+    },
+    {
+      "vm": "vm201",
+      "path": "clone",
+      "value": "[]",
+      "cite": "never written by Read/Importer (Read only d.Get's it)"
+    },
+    {
+      "vm": "vm201",
+      "path": "efi_disk",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4809 (EFIDisk nil -> never written)"
+    },
+    {
+      "vm": "vm201",
+      "path": "tpm_state",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4870 (TPMState nil -> never written)"
+    },
+    {
+      "vm": "vm201",
+      "path": "rng",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4897 (RNGDevice nil -> never written)"
+    },
+    {
+      "vm": "vm201",
+      "path": "cpu[0].architecture",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4678"
+    },
+    {
+      "vm": "vm201",
+      "path": "cpu[0].cores",
+      "value": "6",
+      "cite": "proxmoxtf/resource/vm/vm.go:4682 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "cpu[0].flags",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4763"
+    },
+    {
+      "vm": "vm201",
+      "path": "cpu[0].hotplugged",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/vm.go:4692"
+    },
+    {
+      "vm": "vm201",
+      "path": "cpu[0].limit",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/vm.go:4699"
+    },
+    {
+      "vm": "vm201",
+      "path": "cpu[0].numa",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:4703 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "cpu[0].sockets",
+      "value": "1",
+      "cite": "proxmoxtf/resource/vm/vm.go:4747 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "cpu[0].type",
+      "value": "\"host\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4766 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "cpu[0].units",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/vm.go:4776"
+    },
+    {
+      "vm": "vm201",
+      "path": "cpu[0].affinity",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4782"
+    },
+    {
+      "vm": "vm201",
+      "path": "memory[0].dedicated",
+      "value": "24576",
+      "cite": "proxmoxtf/resource/vm/vm.go:5333 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "memory[0].floating",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/vm.go:5339 + capture (balloon)"
+    },
+    {
+      "vm": "vm201",
+      "path": "memory[0].shared",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/vm.go:5347"
+    },
+    {
+      "vm": "vm201",
+      "path": "memory[0].hugepages",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5353"
+    },
+    {
+      "vm": "vm201",
+      "path": "memory[0].keep_hugepages",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5359"
+    },
+    {
+      "vm": "vm201",
+      "path": "operating_system[0].type",
+      "value": "\"l26\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5402 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].interface",
+      "value": "\"virtio0\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:470"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].datastore_id",
+      "value": "\"vm-pool\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:429 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].path_in_datastore",
+      "value": "\"vm-201-disk-0\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:430 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].file_format",
+      "value": "\"raw\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:435 (InferFormatFromVolume: no extension -> raw, proxmoxtf/resource/vm/disk/disk.go:844)"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].file_id",
+      "value": "\"\"",
+      "cite": "not written by disk.Read (FileID nil); SDK zero value"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].import_from",
+      "value": "\"\"",
+      "cite": "not written by disk.Read (ImportFrom nil); SDK zero value"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].size",
+      "value": "96",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:471 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].aio",
+      "value": "\"io_uring\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:476 (dvDiskAIO)"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].backup",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:482"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].iothread",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:486 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].queues",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:494"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].replicate",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:498 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].serial",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:506"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].ssd",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:512"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].discard",
+      "value": "\"on\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:516 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].cache",
+      "value": "\"none\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:524 (dvDiskCache)"
+    },
+    {
+      "vm": "vm201",
+      "path": "disk[0].speed",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:587"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[0].bridge",
+      "value": "\"vmbr0\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:153 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[0].enabled",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/network/network.go:154; proxmox/nodes/vms/custom_network_device.go:177"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[0].disconnected",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:155"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[0].firewall",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:156 (no firewall= in capture)"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[0].mac_address",
+      "value": "\"02:00:00:00:01:00\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:157 + capture; ruling R5: locally administered placeholder, not the live MAC (Computed, never in config)"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[0].model",
+      "value": "\"virtio\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:158 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[0].queues",
+      "value": "6",
+      "cite": "proxmoxtf/resource/vm/network/network.go:159 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[0].rate_limit",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:160"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[0].vlan_id",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:161"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[0].mtu",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:162"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[0].trunks",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:163"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[1].bridge",
+      "value": "\"vmbr1\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:153 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[1].enabled",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/network/network.go:154; proxmox/nodes/vms/custom_network_device.go:177"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[1].disconnected",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:155"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[1].firewall",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:156 (no firewall= in capture)"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[1].mac_address",
+      "value": "\"02:00:00:00:01:01\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:157 + capture; ruling R5: locally administered placeholder, not the live MAC (Computed, never in config)"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[1].model",
+      "value": "\"virtio\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:158 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[1].queues",
+      "value": "6",
+      "cite": "proxmoxtf/resource/vm/network/network.go:159 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[1].rate_limit",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:160"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[1].vlan_id",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:161"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[1].mtu",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:162"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[1].trunks",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:163"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[2].bridge",
+      "value": "\"vmbr2\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:153 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[2].enabled",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/network/network.go:154; proxmox/nodes/vms/custom_network_device.go:177"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[2].disconnected",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:155"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[2].firewall",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:156 (no firewall= in capture)"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[2].mac_address",
+      "value": "\"02:00:00:00:01:02\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:157 + capture; ruling R5: locally administered placeholder, not the live MAC (Computed, never in config)"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[2].model",
+      "value": "\"virtio\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:158 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[2].queues",
+      "value": "6",
+      "cite": "proxmoxtf/resource/vm/network/network.go:159 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[2].rate_limit",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:160"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[2].vlan_id",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:161"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[2].mtu",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:162"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_device[2].trunks",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:163"
+    },
+    {
+      "vm": "vm201",
+      "path": "mac_addresses",
+      "value": "[]",
+      "cite": "agent-derived, Computed only: Read fills it from the guest agent (network.go:196-256), unknowable offline; seeded with the [] Read stores when the agent query fails (network.go:235-241); never a plan diff (ComputedIf, network/schema.go:176-195)"
+    },
+    {
+      "vm": "vm201",
+      "path": "ipv4_addresses",
+      "value": "[]",
+      "cite": "agent-derived, Computed only: Read fills it from the guest agent (network.go:196-256), unknowable offline; seeded with the [] Read stores when the agent query fails (network.go:235-241); never a plan diff (ComputedIf, network/schema.go:176-195)"
+    },
+    {
+      "vm": "vm201",
+      "path": "ipv6_addresses",
+      "value": "[]",
+      "cite": "agent-derived, Computed only: Read fills it from the guest agent (network.go:196-256), unknowable offline; seeded with the [] Read stores when the agent query fails (network.go:235-241); never a plan diff (ComputedIf, network/schema.go:176-195)"
+    },
+    {
+      "vm": "vm201",
+      "path": "network_interface_names",
+      "value": "[]",
+      "cite": "agent-derived, Computed only: Read fills it from the guest agent (network.go:196-256), unknowable offline; seeded with the [] Read stores when the agent query fails (network.go:235-241); never a plan diff (ComputedIf, network/schema.go:176-195)"
+    },
+    {
+      "vm": "vm201",
+      "path": "hostpci[0].device",
+      "value": "\"hostpci0\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4936"
+    },
+    {
+      "vm": "vm201",
+      "path": "hostpci[0].id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4940"
+    },
+    {
+      "vm": "vm201",
+      "path": "hostpci[0].mapping",
+      "value": "\"k3s-worker-gpus\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4974 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "hostpci[0].mdev",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4946"
+    },
+    {
+      "vm": "vm201",
+      "path": "hostpci[0].pcie",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:4952 (no pcie key)"
+    },
+    {
+      "vm": "vm201",
+      "path": "hostpci[0].rombar",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:4956 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "hostpci[0].rom_file",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4964"
+    },
+    {
+      "vm": "vm201",
+      "path": "hostpci[0].xvga",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:4970"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].interface",
+      "value": "\"ide2\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5088 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].datastore_id",
+      "value": "\"local-zfs\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5089 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].file_format",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5091-5097 (no format, no extension -> key not written; SDK zero value)"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].dns[0].domain",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5108 (no searchdomain)"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].dns[0].servers",
+      "value": "[\"10.9.9.1\"]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5113 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].ip_config[0].ipv4[0].address",
+      "value": "\"10.9.9.51/24\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5145 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].ip_config[0].ipv4[0].gateway",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5151/5153 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].ip_config[0].ipv6",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5182"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].ip_config[1].ipv4[0].address",
+      "value": "\"10.9.8.51/24\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5145 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].ip_config[1].ipv4[0].gateway",
+      "value": "\"10.9.8.1\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5151/5153 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].ip_config[1].ipv6",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5182"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].ip_config[2].ipv4[0].address",
+      "value": "\"10.99.2.21/24\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5145 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].ip_config[2].ipv4[0].gateway",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5151/5153 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].ip_config[2].ipv6",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5182"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].user_account[0].keys",
+      "value": "[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA offline-fixture\"]",
+      "cite": "vm.go:5197-5201; proxmox/nodes/vms/custom_cloud_init.go:203-216 (QueryUnescape, TrimSpace, split \\n) applied to capture qm-config-before.txt sshkeys (200:31, 201:68, 202:105); decode re-checked equal for all three; ruling R5: the offline test key (as test-storage-root.py), which the cohort test passes as ssh_pub_keys"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].user_account[0].password",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5221 (no cipassword) SENSITIVE"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].user_account[0].username",
+      "value": "\"debian\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5225 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].user_data_file_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5260 (no cicustom)"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].vendor_data_file_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5260 (no cicustom)"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].network_data_file_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5260 (no cicustom)"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].meta_data_file_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5260 (no cicustom)"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].type",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5269 (no citype)"
+    },
+    {
+      "vm": "vm201",
+      "path": "initialization[0].upgrade",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5273 + capture"
+    },
+    {
+      "vm": "vm201",
+      "path": "migrate",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5682 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm201",
+      "path": "timeout_clone",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5683 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm201",
+      "path": "timeout_create",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5684 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm201",
+      "path": "timeout_migrate",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5685 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm201",
+      "path": "timeout_reboot",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5686 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm201",
+      "path": "timeout_shutdown_vm",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5687 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm201",
+      "path": "timeout_start_vm",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5688 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm201",
+      "path": "timeout_stop_vm",
+      "value": "300",
+      "cite": "proxmoxtf/resource/vm/vm.go:5689 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm201",
+      "path": "timeout_move_disk",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5690 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm201",
+      "path": "stop_on_destroy",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5691 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm201",
+      "path": "purge_on_destroy",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5692 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm201",
+      "path": "delete_unreferenced_disks_on_destroy",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5693 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm201",
+      "path": "reboot_after_update",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5694 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm201",
+      "path": "reboot",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5695 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm202",
+      "path": "id",
+      "value": "\"202\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5676"
+    },
+    {
+      "vm": "vm202",
+      "path": "vm_id",
+      "value": "202",
+      "cite": "proxmoxtf/resource/vm/vm.go:5677"
+    },
+    {
+      "vm": "vm202",
+      "path": "node_name",
+      "value": "\"pve\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:1812 (importer, from import id pve/<vmid>), proxmoxtf/resource/vm/vm.go:5679"
+    },
+    {
+      "vm": "vm202",
+      "path": "name",
+      "value": "\"kube-worker-02\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5886 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "description",
+      "value": "\"Managed by Terraform.\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5793 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "acpi",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5756 (no acpi line in capture)"
+    },
+    {
+      "vm": "vm202",
+      "path": "kvm_arguments",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5770"
+    },
+    {
+      "vm": "vm202",
+      "path": "bios",
+      "value": "\"seabios\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5780 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "hook_script_file_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5808"
+    },
+    {
+      "vm": "vm202",
+      "path": "on_boot",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5816 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "boot_order",
+      "value": "[\"virtio0\"]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5827; proxmox/nodes/vms/custom_boot.go:45"
+    },
+    {
+      "vm": "vm202",
+      "path": "tags",
+      "value": "[\"k3s\", \"worker\"]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5847 (split ';', sorted)"
+    },
+    {
+      "vm": "vm202",
+      "path": "hotplug",
+      "value": "\"network,disk,usb\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5853 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "keyboard_layout",
+      "value": "\"en-us\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5864 (no keyboard line)"
+    },
+    {
+      "vm": "vm202",
+      "path": "machine",
+      "value": "\"q35\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5874 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "protection",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5901 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "tablet_device",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5917 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "template",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5934 (no template line)"
+    },
+    {
+      "vm": "vm202",
+      "path": "started",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:4430 (status running; capture 'qemu vms' list shows running)"
+    },
+    {
+      "vm": "vm202",
+      "path": "scsi_hardware",
+      "value": "\"virtio-scsi-pci\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5611 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "pool_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5421 (no pool line; findPoolForVM result not in capture)"
+    },
+    {
+      "vm": "vm202",
+      "path": "agent[0].enabled",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:4468 + proxmox/nodes/vms/custom_agent.go:70"
+    },
+    {
+      "vm": "vm202",
+      "path": "agent[0].timeout",
+      "value": "\"15m\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4491 (dvAgentTimeout)"
+    },
+    {
+      "vm": "vm202",
+      "path": "agent[0].trim",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:4478"
+    },
+    {
+      "vm": "vm202",
+      "path": "agent[0].type",
+      "value": "\"virtio\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4498 (dvAgentType)"
+    },
+    {
+      "vm": "vm202",
+      "path": "agent[0].wait_for_ip",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4519 (key not written; SDK zero value)"
+    },
+    {
+      "vm": "vm202",
+      "path": "amd_sev",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4587"
+    },
+    {
+      "vm": "vm202",
+      "path": "audio_device",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4626"
+    },
+    {
+      "vm": "vm202",
+      "path": "cdrom",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4667 (ide2 is cloud-init, skipped by findExistingCDROM proxmoxtf/resource/vm/vm.go:1966; ide3 absent)"
+    },
+    {
+      "vm": "vm202",
+      "path": "numa",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4742"
+    },
+    {
+      "vm": "vm202",
+      "path": "usb",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5022"
+    },
+    {
+      "vm": "vm202",
+      "path": "virtiofs",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5071"
+    },
+    {
+      "vm": "vm202",
+      "path": "serial_device",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5451"
+    },
+    {
+      "vm": "vm202",
+      "path": "smbios",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5516 -> proxmoxtf/resource/vm/vm.go:5725-5734 default branch: uuid-only smbios1 equals defaults, block never set"
+    },
+    {
+      "vm": "vm202",
+      "path": "startup",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5552"
+    },
+    {
+      "vm": "vm202",
+      "path": "vga",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5602"
+    },
+    {
+      "vm": "vm202",
+      "path": "watchdog",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5657"
+    },
+    {
+      "vm": "vm202",
+      "path": "clone",
+      "value": "[]",
+      "cite": "never written by Read/Importer (Read only d.Get's it)"
+    },
+    {
+      "vm": "vm202",
+      "path": "efi_disk",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4809 (EFIDisk nil -> never written)"
+    },
+    {
+      "vm": "vm202",
+      "path": "tpm_state",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4870 (TPMState nil -> never written)"
+    },
+    {
+      "vm": "vm202",
+      "path": "rng",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4897 (RNGDevice nil -> never written)"
+    },
+    {
+      "vm": "vm202",
+      "path": "cpu[0].architecture",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4678"
+    },
+    {
+      "vm": "vm202",
+      "path": "cpu[0].cores",
+      "value": "6",
+      "cite": "proxmoxtf/resource/vm/vm.go:4682 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "cpu[0].flags",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:4763"
+    },
+    {
+      "vm": "vm202",
+      "path": "cpu[0].hotplugged",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/vm.go:4692"
+    },
+    {
+      "vm": "vm202",
+      "path": "cpu[0].limit",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/vm.go:4699"
+    },
+    {
+      "vm": "vm202",
+      "path": "cpu[0].numa",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:4703 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "cpu[0].sockets",
+      "value": "1",
+      "cite": "proxmoxtf/resource/vm/vm.go:4747 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "cpu[0].type",
+      "value": "\"host\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4766 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "cpu[0].units",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/vm.go:4776"
+    },
+    {
+      "vm": "vm202",
+      "path": "cpu[0].affinity",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4782"
+    },
+    {
+      "vm": "vm202",
+      "path": "memory[0].dedicated",
+      "value": "24576",
+      "cite": "proxmoxtf/resource/vm/vm.go:5333 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "memory[0].floating",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/vm.go:5339 + capture (balloon)"
+    },
+    {
+      "vm": "vm202",
+      "path": "memory[0].shared",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/vm.go:5347"
+    },
+    {
+      "vm": "vm202",
+      "path": "memory[0].hugepages",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5353"
+    },
+    {
+      "vm": "vm202",
+      "path": "memory[0].keep_hugepages",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5359"
+    },
+    {
+      "vm": "vm202",
+      "path": "operating_system[0].type",
+      "value": "\"l26\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5402 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].interface",
+      "value": "\"virtio0\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:470"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].datastore_id",
+      "value": "\"vm-pool\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:429 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].path_in_datastore",
+      "value": "\"vm-202-disk-0\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:430 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].file_format",
+      "value": "\"raw\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:435 (InferFormatFromVolume: no extension -> raw, proxmoxtf/resource/vm/disk/disk.go:844)"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].file_id",
+      "value": "\"\"",
+      "cite": "not written by disk.Read (FileID nil); SDK zero value"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].import_from",
+      "value": "\"\"",
+      "cite": "not written by disk.Read (ImportFrom nil); SDK zero value"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].size",
+      "value": "96",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:471 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].aio",
+      "value": "\"io_uring\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:476 (dvDiskAIO)"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].backup",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:482"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].iothread",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:486 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].queues",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:494"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].replicate",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:498 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].serial",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:506"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].ssd",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:512"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].discard",
+      "value": "\"on\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:516 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].cache",
+      "value": "\"none\"",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:524 (dvDiskCache)"
+    },
+    {
+      "vm": "vm202",
+      "path": "disk[0].speed",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/disk/disk.go:587"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[0].bridge",
+      "value": "\"vmbr0\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:153 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[0].enabled",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/network/network.go:154; proxmox/nodes/vms/custom_network_device.go:177"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[0].disconnected",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:155"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[0].firewall",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:156 (no firewall= in capture)"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[0].mac_address",
+      "value": "\"02:00:00:00:02:00\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:157 + capture; ruling R5: locally administered placeholder, not the live MAC (Computed, never in config)"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[0].model",
+      "value": "\"virtio\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:158 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[0].queues",
+      "value": "6",
+      "cite": "proxmoxtf/resource/vm/network/network.go:159 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[0].rate_limit",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:160"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[0].vlan_id",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:161"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[0].mtu",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:162"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[0].trunks",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:163"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[1].bridge",
+      "value": "\"vmbr1\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:153 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[1].enabled",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/network/network.go:154; proxmox/nodes/vms/custom_network_device.go:177"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[1].disconnected",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:155"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[1].firewall",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:156 (no firewall= in capture)"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[1].mac_address",
+      "value": "\"02:00:00:00:02:01\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:157 + capture; ruling R5: locally administered placeholder, not the live MAC (Computed, never in config)"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[1].model",
+      "value": "\"virtio\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:158 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[1].queues",
+      "value": "6",
+      "cite": "proxmoxtf/resource/vm/network/network.go:159 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[1].rate_limit",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:160"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[1].vlan_id",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:161"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[1].mtu",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:162"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[1].trunks",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:163"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[2].bridge",
+      "value": "\"vmbr2\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:153 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[2].enabled",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/network/network.go:154; proxmox/nodes/vms/custom_network_device.go:177"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[2].disconnected",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:155"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[2].firewall",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/network/network.go:156 (no firewall= in capture)"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[2].mac_address",
+      "value": "\"02:00:00:00:02:02\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:157 + capture; ruling R5: locally administered placeholder, not the live MAC (Computed, never in config)"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[2].model",
+      "value": "\"virtio\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:158 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[2].queues",
+      "value": "6",
+      "cite": "proxmoxtf/resource/vm/network/network.go:159 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[2].rate_limit",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:160"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[2].vlan_id",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:161"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[2].mtu",
+      "value": "0",
+      "cite": "proxmoxtf/resource/vm/network/network.go:162"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_device[2].trunks",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/network/network.go:163"
+    },
+    {
+      "vm": "vm202",
+      "path": "mac_addresses",
+      "value": "[]",
+      "cite": "agent-derived, Computed only: Read fills it from the guest agent (network.go:196-256), unknowable offline; seeded with the [] Read stores when the agent query fails (network.go:235-241); never a plan diff (ComputedIf, network/schema.go:176-195)"
+    },
+    {
+      "vm": "vm202",
+      "path": "ipv4_addresses",
+      "value": "[]",
+      "cite": "agent-derived, Computed only: Read fills it from the guest agent (network.go:196-256), unknowable offline; seeded with the [] Read stores when the agent query fails (network.go:235-241); never a plan diff (ComputedIf, network/schema.go:176-195)"
+    },
+    {
+      "vm": "vm202",
+      "path": "ipv6_addresses",
+      "value": "[]",
+      "cite": "agent-derived, Computed only: Read fills it from the guest agent (network.go:196-256), unknowable offline; seeded with the [] Read stores when the agent query fails (network.go:235-241); never a plan diff (ComputedIf, network/schema.go:176-195)"
+    },
+    {
+      "vm": "vm202",
+      "path": "network_interface_names",
+      "value": "[]",
+      "cite": "agent-derived, Computed only: Read fills it from the guest agent (network.go:196-256), unknowable offline; seeded with the [] Read stores when the agent query fails (network.go:235-241); never a plan diff (ComputedIf, network/schema.go:176-195)"
+    },
+    {
+      "vm": "vm202",
+      "path": "hostpci[0].device",
+      "value": "\"hostpci0\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4936"
+    },
+    {
+      "vm": "vm202",
+      "path": "hostpci[0].id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4940"
+    },
+    {
+      "vm": "vm202",
+      "path": "hostpci[0].mapping",
+      "value": "\"k3s-worker-gpus\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4974 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "hostpci[0].mdev",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4946"
+    },
+    {
+      "vm": "vm202",
+      "path": "hostpci[0].pcie",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:4952 (no pcie key)"
+    },
+    {
+      "vm": "vm202",
+      "path": "hostpci[0].rombar",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:4956 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "hostpci[0].rom_file",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:4964"
+    },
+    {
+      "vm": "vm202",
+      "path": "hostpci[0].xvga",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:4970"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].interface",
+      "value": "\"ide2\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5088 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].datastore_id",
+      "value": "\"local-zfs\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5089 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].file_format",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5091-5097 (no format, no extension -> key not written; SDK zero value)"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].dns[0].domain",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5108 (no searchdomain)"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].dns[0].servers",
+      "value": "[\"10.9.9.1\"]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5113 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].ip_config[0].ipv4[0].address",
+      "value": "\"10.9.9.52/24\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5145 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].ip_config[0].ipv4[0].gateway",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5151/5153 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].ip_config[0].ipv6",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5182"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].ip_config[1].ipv4[0].address",
+      "value": "\"10.9.8.52/24\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5145 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].ip_config[1].ipv4[0].gateway",
+      "value": "\"10.9.8.1\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5151/5153 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].ip_config[1].ipv6",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5182"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].ip_config[2].ipv4[0].address",
+      "value": "\"10.99.2.22/24\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5145 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].ip_config[2].ipv4[0].gateway",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5151/5153 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].ip_config[2].ipv6",
+      "value": "[]",
+      "cite": "proxmoxtf/resource/vm/vm.go:5182"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].user_account[0].keys",
+      "value": "[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA offline-fixture\"]",
+      "cite": "vm.go:5197-5201; proxmox/nodes/vms/custom_cloud_init.go:203-216 (QueryUnescape, TrimSpace, split \\n) applied to capture qm-config-before.txt sshkeys (200:31, 201:68, 202:105); decode re-checked equal for all three; ruling R5: the offline test key (as test-storage-root.py), which the cohort test passes as ssh_pub_keys"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].user_account[0].password",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5221 (no cipassword) SENSITIVE"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].user_account[0].username",
+      "value": "\"debian\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5225 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].user_data_file_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5260 (no cicustom)"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].vendor_data_file_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5260 (no cicustom)"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].network_data_file_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5260 (no cicustom)"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].meta_data_file_id",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5260 (no cicustom)"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].type",
+      "value": "\"\"",
+      "cite": "proxmoxtf/resource/vm/vm.go:5269 (no citype)"
+    },
+    {
+      "vm": "vm202",
+      "path": "initialization[0].upgrade",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5273 + capture"
+    },
+    {
+      "vm": "vm202",
+      "path": "migrate",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5682 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm202",
+      "path": "timeout_clone",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5683 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm202",
+      "path": "timeout_create",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5684 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm202",
+      "path": "timeout_migrate",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5685 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm202",
+      "path": "timeout_reboot",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5686 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm202",
+      "path": "timeout_shutdown_vm",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5687 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm202",
+      "path": "timeout_start_vm",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5688 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm202",
+      "path": "timeout_stop_vm",
+      "value": "300",
+      "cite": "proxmoxtf/resource/vm/vm.go:5689 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm202",
+      "path": "timeout_move_disk",
+      "value": "1800",
+      "cite": "proxmoxtf/resource/vm/vm.go:5690 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm202",
+      "path": "stop_on_destroy",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5691 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm202",
+      "path": "purge_on_destroy",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5692 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm202",
+      "path": "delete_unreferenced_disks_on_destroy",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5693 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm202",
+      "path": "reboot_after_update",
+      "value": "true",
+      "cite": "proxmoxtf/resource/vm/vm.go:5694 (setDefaultIfNotExists)"
+    },
+    {
+      "vm": "vm202",
+      "path": "reboot",
+      "value": "false",
+      "cite": "proxmoxtf/resource/vm/vm.go:5695 (setDefaultIfNotExists)"
+    }
+  ]
+}

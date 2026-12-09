@@ -14,9 +14,9 @@ K3S_PREFIXES = ('module.master_nodes[', 'module.worker_nodes[')
 
 
 def k3s_replacements(plan):
-    """Addresses of k3s proxmox_vm_qemu changes that both delete and create (either order)."""
+    """Addresses of k3s proxmox_virtual_environment_vm changes that both delete and create (either order)."""
     return [c['address'] for c in plan.get('resource_changes', [])
-            if c.get('type') == 'proxmox_vm_qemu' and {'delete', 'create'} <= set(c['change']['actions'])
+            if c.get('type') == 'proxmox_virtual_environment_vm' and {'delete', 'create'} <= set(c['change']['actions'])
             and c['address'].startswith(K3S_PREFIXES)]
 
 

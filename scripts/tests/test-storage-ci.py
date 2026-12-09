@@ -242,7 +242,7 @@ class ApplyWorkflow(unittest.TestCase):
             for mode in ('normal', 'drain', 'destroy'):
                 with self.subTest(event=event, mode=mode):
                     box = Sandbox(self)
-                    run = box.run(script, {'EVENT_NAME': event, 'APPLY_MODE': mode})
+                    run = box.run(script, offline_env(EVENT_NAME=event, APPLY_MODE=mode))
                     self.assertEqual(run.returncode, 0, run.stderr)
                     saved = event != 'workflow_dispatch' and mode != 'destroy'
                     self.assertEqual(box.read('calls').splitlines(), [

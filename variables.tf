@@ -28,7 +28,18 @@ variable "start_vm_id" {
 
 variable "base_vm_name" {
   type        = string
-  description = "Name of the base VM template to clone (from Packer manifest)"
+  description = "Name of the base VM template to clone (from Packer manifest); a change rebuilds every VM"
+}
+
+variable "k3s_template_vmid" {
+  type        = number
+  description = "VMID of the k3s template; its PVE name must equal base_vm_name (checked before apply)"
+}
+
+variable "rebuild_nonce" {
+  type        = number
+  default     = 0
+  description = "Bump to rebuild every VM, e.g. after a replace whose destroy failed (ADR 0017 D50(i))"
 }
 
 variable "username" {
@@ -70,9 +81,9 @@ variable "os_storage" {
 }
 
 variable "os_disk_size" {
-  type        = string
-  default     = "32G"
-  description = "Size of the OS disk (e.g., '32G', '100G')"
+  type        = number
+  default     = 32
+  description = "Size of the OS disk in GiB"
 }
 
 variable "network_interfaces" {
@@ -91,10 +102,10 @@ variable "nameserver" {
   description = "DNS nameserver for the VMs"
 }
 
-variable "ssh_pub_key" {
-  type        = string
+variable "ssh_pub_keys" {
+  type        = list(string)
   sensitive   = true
-  description = "SSH public key(s) to inject via cloud-init for the default user"
+  description = "SSH public keys to inject via cloud-init for the default user (scripts/bpg_env.sh splits TF_VAR_ssh_pub_key)"
 }
 
 variable "rebuild_workers_with_control_plane" {

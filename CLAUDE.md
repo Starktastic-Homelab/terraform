@@ -23,7 +23,7 @@ overview is `../CLAUDE.md`.
 - `cleanup` deletes `pr-<n>/` for every closed PR (merged, unmerged, skip marker, destroy mode). It keeps the
   plan when `check-conditions` or the apply failed or was cancelled, so a re-run of the failed job can use it.
   Re-run only if no apply has changed the state since the plan was saved. A stale plan fails after the lock
-  moved to `applying`: the VMs it would replace are shut down and started again, and the lock stays held.
+  moved to `applying`, and the lock stays held.
   In that case open a new PR and delete the old prefix by hand.
 - After reopening a closed PR, wait until the `apply.yml` run of the close has finished, then push once more
   (or, if `main` has not moved, re-run the plan job) before merging: that run's `cleanup` deletes whatever
@@ -44,7 +44,7 @@ overview is `../CLAUDE.md`.
   required). Destroy = `destroy -auto-approve` then `apply -auto-approve`: everything is recreated.
   A plan that replaces a k3s VM runs as drain without the box, also from a dispatch (D41,
   `scripts/k3s_replace_guard.py`; the plan comment says so). Destroy mode never drains.
-- `workflow_dispatch` on `apply.yml` plans and applies that unreviewed plan (CSI wwn guard applies) and always
+- `workflow_dispatch` on `apply.yml` plans and applies that unreviewed plan (the adoption gate applies) and always
   dispatches Ansible. Packer's `packer-build-<run>` PRs replace every VM, so they drain first (D41).
 - **A PR may change one root**: the plan fails when both the k3s root and `storage/` plan changes. `storage/`
   applies from its own saved plan (S3 `pr-<n>/storage/`) in normal mode only, after the k3s step, through
@@ -61,13 +61,14 @@ terraform init -backend=false && terraform validate   # writes .terraform/ and a
 python3 scripts/tests/test-rebuild-cohort.py          # temp copy, no backend, never applies; needs
                                                       # terraform (TERRAFORM=) + providers (COHORT_PLUGIN_DIR=)
 PYTHONPATH=<ansible@main>/scripts python3 scripts/tests/test-maintenance-workflow.py  # PyYAML
+python3 scripts/tests/test-adoption-gate.py
 python3 scripts/tests/test-storage-ci.py               # workflow wiring + step scripts under sh (check-conditions under bash); PyYAML
 python3 scripts/check-readme-images.py
 ```
 
 A real `terraform plan` needs `S3_ACCESS_KEY`/`S3_SECRET_KEY`/`S3_ENDPOINT` (as `AWS_*`), `PM_API_URL`,
 `PM_API_TOKEN_ID`, `PM_API_TOKEN_SECRET`, `TF_VAR_SSH_PUB_KEY`, and `TF_VAR_base_vm_name` from
-`packer-manifest.json`; copy the plan step in `validate-and-plan.yml`.
+`packer-manifest.json`, then `. scripts/bpg_env.sh`; copy the plan step in `validate-and-plan.yml`.
 
 ## Safe vs ask first
 
@@ -88,11 +89,14 @@ next. Never commit `.terraform/`, `.terraform.lock.hcl` or `*.tfplan`.
 - Worker IPs/VMIDs are offset by `master_count` (`main.tf`); NIC 0 (`ipconfig0`) is Ansible's address.
 - The k3s VMs carry no data disks and join no pool: retained volumes are iSCSI from the storage VM (apps ADR
   0017; Proxmox CSI and pool `k3s-csi` retired December 2026). Never add Terraform-managed SCSI disks.
-- Any in-place update of a VM holding SCSI disks strips `wwn=` from every SCSI slot (provider bug, outage
-  2026-11-16), whatever the plan diff shows. `scripts/csi_wwn_guard.py` warns in the plan comment and
-  `maintenance_apply.py` refuses such an apply unless the PR-body box (or dispatch input
-  `accept_csi_wwn_loss`) accepts it; then restore wwn by hand (`docs/storage-safe-maintenance.md`
-  "Proxmox CSI disk ownership").
+- Never attach a drive to a k3s VM out of band: on any disk change bpg detaches every drive the config does
+  not list (ADR 0017 F10).
+- VMs 200-202 were adopted from telmate by `import` (`imports.tf`) and a telmate `removed` block (ADR 0017
+  D50). `scripts/adoption_gate.py` refuses an adoption plan with any change beyond `reboot_after_update`,
+  `timeout_shutdown_vm`, `timeout_stop_vm` and `purge_on_destroy` (plan check, and `maintenance_apply.py`
+  before the lock moves), and refuses every other plan while an `import` block is left over: delete `imports.tf`
+  and the `removed` block (PR B) right after the adoption. An imported VM drifts on every attribute; a
+  rebuilt one only on its configured blocks.
 - Maintenance lock (`docs/storage-safe-maintenance.md`): failed runs keep the lock. Never
   clear it on a timer or rerun apply to take it over; if only the dispatch failed, retry it with its
   original payload. No targeted production applies.
@@ -100,14 +104,22 @@ next. Never commit `.terraform/`, `.terraform.lock.hcl` or `*.tfplan`.
   draining caused a rescheduling storm and lost etcd leadership
   (`docs/superpowers/specs/2026-09-01-k3s-drain-rescheduling-design.md`). Ansible uncordons (#228).
   A normal-mode apply switches to drain when the plan replaces a k3s VM (D41: retained volumes are always
-  staged on a worker, and a hard stop skips their unstage), so it needs the Kubernetes API.
-- `telmate/proxmox` is pinned to `3.0.2-rc10`; re-run the cohort test on any bump. `power_state =
-  "running"` stops perpetual drift (#197), `start_at_node_boot` replaced `onboot` (#99), GPU VFs keep
-  `pcie = false` (enabling it was reverted, #182).
-- telmate's destroy hard-stops the VM (`qmstop`), which tore Tempo blocks on 11-20. So after the wwn
-  guard and any drain, `maintenance_apply.py` first shuts the plan's deleted VMs down cleanly through the
-  PVE API (every VM in destroy mode, about 95s). It fails open to the hard stop with a `::warning::`, and
-  restarts the VMs if the apply then fails.
+  staged on a worker, and a VM stop skips their unstage), so it needs the Kubernetes API.
+- `bpg/proxmox` is pinned to `0.125.2`, the same as `storage/`; a bump changes how the imported VMs are read,
+  so re-run the cohort test and read the plan (Renovate groups it, no automerge). `telmate/proxmox`
+  `3.0.2-rc10` stays only to forget the old state until PR B. GPU VFs keep `pcie = false` (enabling it was
+  reverted, #182).
+- A destroy (replace or destroy mode) is a guest shutdown, `stop_on_destroy = false` with
+  `timeout_shutdown_vm = 240`, while the agent or ACPI is on (a hard stop tore Tempo blocks on 11-20). A
+  guest that outlasts it is force-stopped by PVE and the destroy goes on (bpg #3374, unproven live). Any
+  other destroy error fails the apply with the lock held, and VMs may be left stopped.
+- After a failed replace, never dispatch: `terraform_data.generation` already holds the new value, so the
+  next plan replaces nothing. Start the stopped VMs, release the lock by ansible
+  `docs/maintenance-lock-release.md`, then open a PR that bumps `rebuild_nonce` (ADR 0017 D50(i);
+  `docs/storage-safe-maintenance.md`).
+- `reboot_after_update = false`: a CPU or memory change applies as pending, and bpg's read may already show
+  the new value, so drift hides that the VM still runs the old size. Check `qm pending <id>`, then reboot or
+  rebuild.
 - No backend state locking: the `terraform-apply` concurrency group and the maintenance lock serialize.
 - `drift.yml` keeps its timeout: self-hosted jobs never time out while the runner is down.
 
@@ -121,7 +133,7 @@ Changing a contract means changing both sides together; see `../CLAUDE.md`.
 - Inventory → ansible: VM `tags` and `ipconfig0` in `main.tf`.
 - Maintenance lock ↔ ansible: helper checked out from ansible `main` in `apply.yml` and
   `validate-and-plan.yml` (the test in `scripts/tests/test-maintenance-workflow.py` holds it there).
-- Proxmox credentials: bpg (`storage/`, `check_clone_source.py`) reads `PROXMOX_VE_*`, mapped from the same
+- Proxmox credentials: bpg (both roots, `check_clone_source.py`) reads `PROXMOX_VE_*`, mapped from the same
   `PM_*` secrets and `TF_VAR_SSH_PUB_KEY` by `scripts/bpg_env.sh`.
 - Storage template ← packer: the `storage` entry of `packer-manifest.json` (`scripts/storage_template_env.sh`); the
   clone check refuses when the template at that VMID is missing, has another name or another root disk.
