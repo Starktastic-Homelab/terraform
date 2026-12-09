@@ -332,6 +332,19 @@ class WorkflowTests(unittest.TestCase):
         output=dict(line.split('=',1) for line in self.output.read_text().splitlines())
         self.assertEqual((output['has_changes'],json.loads(output['drained_nodes'])),('true',[]))
 
+    def test_canary_delete_does_not_drain(self):
+        # PR C's apply (D50(h)): a destroy of the stopped canary is no k3s replace and clones nothing.
+        self.saved_plan()
+        self.plan={'resource_changes':[vm(CANARY,['delete']),{'address':'module.canary.terraform_data.generation',
+                   'type':'terraform_data','name':'generation','change':{'actions':['delete'],'before':{},'after':None}}],'variables':VARS}
+        with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):execute('normal',True,self.lock)
+        self.clone.assert_not_called()
+        self.assertFalse(any(cmd[0]=='kubectl' for cmd in self.commands))
+        self.assertIn(['terraform','apply','plan.tfplan'],self.commands)
+        output=dict(line.split('=',1) for line in self.output.read_text().splitlines())
+        self.assertEqual((output['has_changes'],json.loads(output['drained_nodes'])),('true',[]))
+        self.assertFalse((self.lock/'operation.json').exists())
+
     def test_k3s_clone_refusal_releases_lock_before_drain(self):
         self.saved_plan();self.plan=self.k3s_creates();self.clone.return_value=1
         self.assert_refused_before_drain('clone source 901')
