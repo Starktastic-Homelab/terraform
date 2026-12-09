@@ -10,7 +10,7 @@ variable "name" {
 
 variable "description" {
   type        = string
-  description = "PVE description (the live VMs carry telmate's default)"
+  description = "PVE description (the default is what the adopted VMs carry)"
   default     = "Managed by Terraform."
 }
 

@@ -91,6 +91,7 @@ resource "proxmox_virtual_environment_vm" "storage" {
     replicate    = false
   }
 
+  # Hard stop on purpose: prevent_destroy limits a destroy to the rebuild PR pair after the writer drain, and the data disks are kept.
   stop_on_destroy                      = true
   purge_on_destroy                     = false
   delete_unreferenced_disks_on_destroy = false

@@ -5,15 +5,6 @@ resource "terraform_data" "generation" {
   input = jsonencode([var.template_name, var.control_plane_incarnation, var.rebuild_nonce])
 }
 
-# Forget the telmate resources without destroying the VMs (Task 5.13 PR A); PR B deletes this block.
-removed {
-  from = proxmox_vm_qemu.vm
-
-  lifecycle {
-    destroy = false
-  }
-}
-
 # Mirrors the live qm config key for key (evidence/5.13/qm-config-before.txt): an imported VM drifts in full.
 resource "proxmox_virtual_environment_vm" "vm" {
   node_name     = var.target_node
