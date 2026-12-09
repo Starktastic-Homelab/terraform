@@ -214,6 +214,8 @@ class Cohort(unittest.TestCase):
         for node in NODES:
             # The replacement create comes from the unignored config (node_resource_abstract_instance.go:1219-1231).
             self.assertEqual(change(document, node)['after']['clone'][0]['vm_id'], 901, node)
+            # Live ciupgrade: 0. Unset, bpg sends nothing on create and PVE upgrades on first boot (vm.go:3765-3771).
+            self.assertIs(change(document, node)['after']['initialization'][0].get('upgrade'), False, node)
 
     def test_master_replace_replaces_workers(self):
         document = self.plan(self.post_adoption_state(), '-replace=' + MASTER)

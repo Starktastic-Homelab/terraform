@@ -84,6 +84,8 @@ resource "proxmox_virtual_environment_vm" "vm" {
   initialization {
     interface    = "ide2"
     datastore_id = var.cloudinit_storage
+    # Live ciupgrade: 0. Unset, bpg sends none on create and PVE's default upgrades packages on first boot.
+    upgrade = false
 
     dynamic "ip_config" {
       for_each = var.ip_configs
