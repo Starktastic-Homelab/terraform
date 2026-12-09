@@ -91,12 +91,12 @@ next. Never commit `.terraform/`, `.terraform.lock.hcl` or `*.tfplan`.
   0017; Proxmox CSI and pool `k3s-csi` retired December 2026). Never add Terraform-managed SCSI disks.
 - Never attach a drive to a k3s VM out of band: on any disk change bpg detaches every drive the config does
   not list (ADR 0017 F10).
-- VMs 200-202 were adopted from telmate by `import` (`imports.tf`) and a telmate `removed` block (ADR 0017
-  D50). `scripts/adoption_gate.py` refuses an adoption plan with any change beyond `reboot_after_update`,
-  `timeout_shutdown_vm`, `timeout_stop_vm` and `purge_on_destroy` (plan check, and `maintenance_apply.py`
-  before the lock moves), and refuses every other plan while an `import` block is left over: delete `imports.tf`
-  and the `removed` block (PR B) right after the adoption. An imported VM drifts on every attribute; a
-  rebuilt one only on its configured blocks.
+- VMs 200-202 were adopted from telmate by `import` and a telmate `removed` block (ADR 0017 D50, PR A
+  terraform#267); PR B removed that scaffolding and the telmate provider. `scripts/adoption_gate.py` stays: it
+  refuses an adoption plan with any change beyond `reboot_after_update`, `timeout_shutdown_vm`,
+  `timeout_stop_vm` and `purge_on_destroy` (plan check, and `maintenance_apply.py` before the lock moves), and
+  refuses every other plan while a root `import` block is left over. An imported VM drifts on every attribute;
+  a rebuilt one only on its configured blocks.
 - Maintenance lock (`docs/storage-safe-maintenance.md`): failed runs keep the lock. Never
   clear it on a timer or rerun apply to take it over; if only the dispatch failed, retry it with its
   original payload. No targeted production applies.
@@ -106,9 +106,8 @@ next. Never commit `.terraform/`, `.terraform.lock.hcl` or `*.tfplan`.
   A normal-mode apply switches to drain when the plan replaces a k3s VM (D41: retained volumes are always
   staged on a worker, and a VM stop skips their unstage), so it needs the Kubernetes API.
 - `bpg/proxmox` is pinned to `0.125.2`, the same as `storage/`; a bump changes how the imported VMs are read,
-  so re-run the cohort test and read the plan (Renovate groups it, no automerge). `telmate/proxmox`
-  `3.0.2-rc10` stays only to forget the old state until PR B. GPU VFs keep `pcie = false` (enabling it was
-  reverted, #182).
+  so re-run the cohort test and read the plan (Renovate groups it, no automerge). GPU VFs keep `pcie = false`
+  (enabling it was reverted, #182).
 - A destroy (replace or destroy mode) is a guest shutdown, `stop_on_destroy = false` with
   `timeout_shutdown_vm = 240`, while the agent or ACPI is on (a hard stop tore Tempo blocks on 11-20). A
   guest that outlasts it is force-stopped by PVE and the destroy goes on (bpg #3374, unproven live). Any

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Real provider planning of the k3s root on bpg/proxmox, synthetic local state, closed endpoint; never apply.
 
-Terraform provider mocks omit SDK ForceNew planning, so this test uses the pinned providers with refresh off in a
-temporary copy (tf_offline.py) without imports.tf. Production backend/provider configuration and state are never used.
+Terraform provider mocks omit SDK ForceNew planning, so this test uses the pinned provider with refresh off in a
+temporary copy (tf_offline.py). Production backend/provider configuration and state are never used.
 
-The adoption state is seeded from fixtures/k3s-bpg-import-state.json (what bpg import + Read writes for VMs
-200-202, derived from the live capture and bpg source, never from this module), so a module that does not mirror the
-live VMs shows up as a planned change. The post-adoption states are built from the adoption plan.
+The VM state is seeded from fixtures/k3s-bpg-import-state.json (what bpg import + Read wrote for VMs 200-202 in
+PR A, terraform#267, derived from the live capture and bpg source, never from this module), so a module that does not
+mirror the live VMs shows up as a planned change. The post-adoption state (what PR A's apply wrote: the adopted VMs
+plus their generations) is built from a plan of that seed.
 """
 import json
 import os
@@ -32,15 +33,11 @@ NODES = [MASTER, *WORKERS]
 VMIDS = {MASTER: 200, WORKERS[0]: 201, WORKERS[1]: 202}
 MODULE = {node: node.rsplit('.', 2)[0] for node in NODES}
 GENERATION = {node: MODULE[node] + '.terraform_data.generation' for node in NODES}
-TELMATE = {node: MODULE[node] + '.proxmox_vm_qemu.vm' for node in NODES}
 BPG_PROVIDER = 'provider["registry.terraform.io/bpg/proxmox"]'
-TELMATE_PROVIDER = 'provider["registry.terraform.io/telmate/proxmox"]'
 DATA_PROVIDER = 'provider["terraform.io/builtin/terraform"]'
 NEW_IMAGE = '-var=base_vm_name=new-template'
 NEW_MAC = 'BC:24:11:00:00:02'
 FLAG_OFF = '-var=rebuild_workers_with_control_plane=false'
-# telmate has no env var for its permission probe, which would call the closed endpoint. PR B deletes this override.
-OVERRIDE = 'provider "telmate" {\n  pm_minimum_permission_check = false\n}\n'
 INDEX0 = dict(type='index', value=dict(value=0, type='number'))
 PASSWORD = [dict(type='get_attr', value='initialization'), INDEX0, dict(type='get_attr', value='user_account'), INDEX0,
             dict(type='get_attr', value='password')]
@@ -111,9 +108,9 @@ class Cohort(unittest.TestCase):
     root = None
 
     def setUp(self):
-        # Each case fails for the reason that matters, before any terraform run against a telmate module.
+        # Each case fails for the reason that matters, before any terraform run against a module without the bpg VM.
         self.assertTrue(module_declares_bpg_vm(),
-                        'modules/vm declares no resource "%s" "vm": the k3s root is still on telmate' % VM_TYPE)
+                        'modules/vm declares no resource "%s" "vm": the k3s root is not on bpg' % VM_TYPE)
         if Cohort.root is None:
             Cohort.setup_root()
 
@@ -121,7 +118,7 @@ class Cohort(unittest.TestCase):
     def setup_root(cls):
         cls.tmp = tempfile.TemporaryDirectory(prefix='terraform-cohort-')
         root = Path(cls.tmp.name)
-        prepare(ROOT, root, os.environ.get('COHORT_PLUGIN_DIR'), OVERRIDE, exclude=('imports.tf',))
+        prepare(ROOT, root, os.environ.get('COHORT_PLUGIN_DIR'))
         # The real tfvars, so the seeded live state is compared with the production configuration.
         shutil.copy(ROOT / 'terraform.tfvars', root / 'terraform.tfvars')
         builds = json.loads((ROOT / 'packer-manifest.json').read_text())['builds']
@@ -129,9 +126,7 @@ class Cohort(unittest.TestCase):
         (root / 'fixture.auto.tfvars.json').write_text(json.dumps(dict(
             base_vm_name=[b for b in builds if b['name'] == 'k3s'][-1]['custom_data']['vm_name'], ssh_pub_keys=keys)))
         schemas = json.loads(run(root, 'providers', 'schema', '-json').stdout)['provider_schemas']
-        cls.versions = {kind: schemas[provider]['resource_schemas'][kind]['version'] for provider, kind in
-                        [('registry.terraform.io/bpg/proxmox', VM_TYPE),
-                         ('registry.terraform.io/telmate/proxmox', 'proxmox_vm_qemu')]}
+        cls.version = schemas['registry.terraform.io/bpg/proxmox']['resource_schemas'][VM_TYPE]['version']
         cls.state_file = root / 'terraform.tfstate'
         Cohort.root = root
 
@@ -146,25 +141,20 @@ class Cohort(unittest.TestCase):
         run(self.root, 'plan', '-refresh=false', '-input=false', '-no-color', '-out=case.tfplan', *args)
         return json.loads(run(self.root, 'show', '-json', 'case.tfplan').stdout)
 
-    def adoption_state(self, disk_size=None):
-        """The three telmate VMs (identity only) plus the three bpg VMs as import would write them; no terraform_data."""
+    def seed_state(self, disk_size=None):
+        """The three bpg VMs as import wrote them; no terraform_data."""
         resources = []
         for node in NODES:
             attributes = seeded_attributes(VMIDS[node])
             if disk_size is not None and node == MASTER:
                 attributes['disk'][0]['size'] = disk_size
-            resources.append(resource(node, BPG_PROVIDER, attributes, self.versions[VM_TYPE], [PASSWORD]))
-            # A forget only decodes telmate's state, so its identity is enough.
-            resources.append(resource(TELMATE[node], TELMATE_PROVIDER,
-                                      dict(id='pve/qemu/%d' % VMIDS[node], vmid=VMIDS[node], target_node='pve',
-                                           name=attributes['name']), self.versions['proxmox_vm_qemu']))
+            resources.append(resource(node, BPG_PROVIDER, attributes, self.version, [PASSWORD]))
         return dict(version=4, serial=1, lineage=str(uuid.uuid4()), outputs={}, resources=resources)
 
     def post_adoption_state(self, *args):
-        """State after PR A's apply: the adopted VMs as planned, the created generations, no telmate resources."""
-        state = self.adoption_state()
+        """State after PR A's apply: the adopted VMs as planned, the created generations."""
+        state = self.seed_state()
         document = self.plan(state, *args)
-        state['resources'] = [r for r in state['resources'] if r['type'] == VM_TYPE]
         for node in NODES:
             planned = change(document, node)
             find(state, node).update(planned['after'])
@@ -186,22 +176,23 @@ class Cohort(unittest.TestCase):
         self.assertEqual({node: actions(document).get(node) for node in NODES}, expected,
                          'all changes: %s' % actions(document))
 
-    def test_adoption_is_allowlisted_noop(self):
-        from adoption_gate import adoption_violations
-        document = self.plan(self.adoption_state())
+    def test_module_mirrors_the_adopted_vms(self):
+        # What PR A's import wrote plans only provider-only settings (U1: a generation create replaces nothing).
+        from adoption_gate import ALLOWED_KEYS, adoption_violations, changed_keys
+        document = self.plan(self.seed_state())
         got = actions(document)
         for node in NODES:
-            self.assertEqual(got.get(TELMATE[node]), ['forget'], node)
             self.assertIn(got.get(node), (['no-op'], ['update']), node)
-            # A create fires no replace_triggered_by (terraform v1.17.3 eval_context_builtin.go:430): U1.
+            self.assertLessEqual(set(changed_keys(change(document, node))), ALLOWED_KEYS, node)
             self.assertEqual(got.get(GENERATION[node]), ['create'], node)
-        self.assertEqual(len(got), 9, got)
+        self.assertEqual(len(got), 6, got)
+        # No import block is left, so the gate passes every plan untouched (D50(j)).
         self.assertEqual(adoption_violations(document, str(self.root)), [])
 
-    def test_adoption_fixture_bites(self):
-        from adoption_gate import adoption_violations
-        violations = adoption_violations(self.plan(self.adoption_state(disk_size=95)), str(self.root))
-        self.assertTrue(any(MASTER in v and 'disk' in v for v in violations), violations)
+    def test_seed_fixture_bites(self):
+        from adoption_gate import changed_keys
+        document = self.plan(self.seed_state(disk_size=95))
+        self.assertIn('disk', changed_keys(change(document, MASTER)))
 
     def test_post_adoption_plans_no_changes(self):
         # What drift.yml sees after PR A's apply.

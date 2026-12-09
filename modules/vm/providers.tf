@@ -3,8 +3,5 @@ terraform {
     proxmox = {
       source = "bpg/proxmox"
     }
-    telmate = {
-      source = "telmate/proxmox"
-    }
   }
 }

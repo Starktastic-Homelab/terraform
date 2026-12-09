@@ -63,10 +63,10 @@ static addresses and the DNS server.
   join no Proxmox resource pool. Proxmox CSI and its pool `k3s-csi` were retired in December 2026.
   On any disk change bpg detaches every drive the config does not list, so never attach a drive to a k3s VM
   by hand (ADR 0017 F10).
-- **Adopted, not recreated.** The VMs moved from `telmate/proxmox` to `bpg/proxmox` by `import` (`imports.tf`)
-  and a telmate `removed` block that forgets them without a destroy (both deleted by the follow-up pull request). `scripts/adoption_gate.py` lets such a
-  plan through only when it changes nothing but provider-only settings, in the plan check and again before
-  the apply. An imported VM drifts on every attribute; a rebuilt one only on its configured blocks.
+- **Adopted, not recreated.** The VMs moved from `telmate/proxmox` to `bpg/proxmox` by `import` and a telmate
+  `removed` block that forgot them without a destroy (terraform#267); the follow-up pull request removed both and
+  the telmate provider. `scripts/adoption_gate.py` lets such a plan through only when it changes nothing but
+  provider-only settings, in the plan check and again before the apply. An imported VM drifts on every attribute; a rebuilt one only on its configured blocks.
 - **Destroy is a guest shutdown.** A replace or destroy asks the guest to shut down (240 s, while the agent
   or ACPI is on); a guest that outlasts it is force-stopped by Proxmox and the destroy goes on. Any other
   destroy error fails the apply and keeps the lock.
@@ -131,9 +131,8 @@ comes back clean it comments and closes the issue.
 |---|---|
 | `main.tf` | The two module calls, the address arithmetic and the rebuild cohort wiring |
 | `modules/vm/` | The `proxmox_virtual_environment_vm` resource and its `terraform_data.generation`: disk, NICs, cloud-init, the PCI mapping, lifecycle rules |
-| `imports.tf` | Until the follow-up pull request deletes it: the three `import` blocks that adopt VMs 200-202 into `bpg/proxmox` |
 | `variables.tf`, `terraform.tfvars` | Counts, sizes, bridges and the cohort switch |
-| `providers.tf` | The S3 backend, the pinned `bpg/proxmox` provider and `telmate/proxmox` `3.0.2-rc10`, kept only to forget the old state |
+| `providers.tf` | The S3 backend and the pinned `bpg/proxmox` provider |
 | `outputs.tf` | IDs, names and addresses of the nodes |
 | `packer-manifest.json` | Written by packer's pull request; the `k3s` entry's `custom_data.vm_name` is read, by name |
 | `scripts/maintenance_apply.py` | The locked drain and apply that `apply.yml` runs |

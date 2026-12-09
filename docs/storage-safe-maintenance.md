@@ -83,8 +83,9 @@ the next disk edit would detach it.
 
 ### Adoption gate
 
-VMs 200-202 moved from telmate to bpg by `import` (`imports.tf`) and a telmate `removed { lifecycle { destroy =
-false } }` block; the follow-up PR (PR B) deletes both, after which the gate passes every plan untouched.
+VMs 200-202 moved from telmate to bpg by `import` and a telmate `removed { lifecycle { destroy = false } }` block
+(PR A, terraform#267); the follow-up PR (PR B) deleted both and the telmate provider, so the gate now passes every
+plan untouched.
 `scripts/adoption_gate.py` reads the plan JSON. While any change imports a VM or forgets a
 `proxmox_vm_qemu`, it allows only those forgets, imported VMs whose changed keys are a subset of
 `reboot_after_update`, `timeout_shutdown_vm`, `timeout_stop_vm` and `purge_on_destroy`, and `terraform_data`

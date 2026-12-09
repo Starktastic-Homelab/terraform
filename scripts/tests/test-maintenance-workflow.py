@@ -415,6 +415,16 @@ class K3sReplaceGuardTests(unittest.TestCase):
         self.assertEqual(run({'resource_changes':[]}).strip(),'No k3s VM replaces.')
 
 class WiringTests(unittest.TestCase):
+    def test_no_adoption_scaffolding_left(self):
+        # D50(j), PR B: a leftover import of pve/200 fails any recreate, and telmate only served the forget.
+        files=[*ROOT.glob('*.tf'),*(ROOT/'modules').rglob('*.tf')]
+        self.assertGreater(len(files),4)
+        for path in files:
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                text=path.read_text()
+                self.assertNotRegex(text,r'(?m)^\s*(import|removed)\s*\{')
+                self.assertNotRegex(text,r'source\s*=\s*"telmate/')  # a required_providers entry
+
     def test_cleanup_deletes_the_plan_of_every_closed_pr_unless_a_rerun_needs_it(self):
         import yaml
         job=yaml.safe_load((ROOT/'.github/workflows/apply.yml').read_text())['jobs']['cleanup']
