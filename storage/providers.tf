@@ -1,5 +1,6 @@
 terraform {
-  required_version = ">= 1.5.0"
+  # 1.6: the S3 backend settings use_path_style and skip_requesting_account_id.
+  required_version = ">= 1.6.0"
 
   backend "s3" {
     bucket = "terraform-state"

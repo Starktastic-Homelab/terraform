@@ -170,6 +170,17 @@ class ModeTests(Base):
         (self.bare / 'other.tf').write_text(IMPORTS + '\n')
         self.assert_fails(replace_plan(), self.bare, 'leftover import blocks')
 
+    def test_import_block_in_a_tf_json_file_counts(self):
+        (self.bare / 'imports.tf.json').write_text(json.dumps({'import': [{'to': 'x.y', 'id': 'pve/1'}]}))
+        self.assert_fails(replace_plan(), self.bare, 'leftover import blocks', 'imports.tf.json')
+        (self.bare / 'imports.tf.json').write_text(json.dumps({'resource': {}}))
+        self.assert_passes(replace_plan(), self.bare)
+
+    def test_missing_or_unreadable_root_fails_closed(self):
+        self.assert_fails(replace_plan(), self.bare / 'nowhere', 'root')
+        (self.bare / 'broken.tf.json').write_text('{not json')
+        self.assert_fails(replace_plan(), self.bare, 'broken.tf.json')
+
     def test_importing_plan_with_import_blocks_passes(self):
         plan = adoption()
         for change in plan['resource_changes']:

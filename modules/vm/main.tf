@@ -49,6 +49,7 @@ resource "proxmox_virtual_environment_vm" "vm" {
     size         = var.os_disk_size
     iothread     = true
     discard      = "on"
+    cache        = "none"
     replicate    = false
   }
 
