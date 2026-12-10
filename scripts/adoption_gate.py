@@ -13,8 +13,9 @@ Changed keys are the top-level keys whose `before` and `after` differ, plus ever
 subtree holds `true`. Terraform writes known nested values there as `false`, `[]` or `{}`, so only a `true` means
 the apply may still change the key.
 
-Static rule: an `import` block in any root `*.tf` (comments stripped) while the plan is not in adoption mode is a
-violation, so every plan between PR A and PR B is refused. Input that is not plan JSON is a violation (fail closed).
+Static rule: an `import` block in any root `*.tf` (comments stripped) or `*.tf.json` (top-level `import` key) while
+the plan is not in adoption mode is a violation, so every plan between PR A and PR B is refused. Input that is not
+plan JSON, a `--root` that is not a directory and a root `*.tf.json` that does not parse are violations (fail closed).
 
 Output names addresses, action lists and keys only, never a value: plan JSON holds sensitive values in clear, and
 the lines go to a public PR comment.
@@ -37,10 +38,19 @@ IMPORT = re.compile(r'^\s*import\s*\{', re.M)
 
 
 def import_blocks(root):
-    """Root *.tf files (not modules) holding an uncommented `import {` block."""
+    """Root *.tf and *.tf.json files (not modules) holding an uncommented import block."""
     def strip(text):
         return TOKENS.sub(lambda m: m.group() if m.group().startswith('"') else '\n' * m.group().count('\n'), text)
-    return sorted(p.name for p in Path(root).glob('*.tf') if IMPORT.search(strip(p.read_text())))
+
+    def has_import(path):
+        if path.name.endswith('.tf'):
+            return bool(IMPORT.search(strip(path.read_text())))
+        try:
+            body = json.loads(path.read_text())
+        except ValueError:
+            return True  # unreadable JSON counts as a block (fails closed)
+        return not isinstance(body, dict) or 'import' in body
+    return sorted(p.name for p in Path(root).iterdir() if p.name.endswith(('.tf', '.tf.json')) and has_import(p))
 
 
 def unknown(value):
@@ -62,6 +72,8 @@ def adoption_violations(plan, root):
     adopting = any(c['change'].get('importing') is not None
                    or (c.get('type') == TELMATE and 'forget' in c['change']['actions']) for c in changes)
     if not adopting:
+        if not Path(root).is_dir():
+            return ['--root %s is not a directory, so its import blocks cannot be checked' % root]
         blocks = import_blocks(root)
         return ['leftover import blocks in %s: merge PR B first (C1)' % ', '.join(blocks)] if blocks else []
     found = []
@@ -81,7 +93,7 @@ def adoption_violations(plan, root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--root', required=True, help='Terraform root whose *.tf files are checked for import blocks')
+    parser.add_argument('--root', required=True, help='Terraform root whose *.tf and *.tf.json files are checked for import blocks')
     args = parser.parse_args()
     try:
         hits = adoption_violations(json.loads(sys.stdin.read()), args.root)
