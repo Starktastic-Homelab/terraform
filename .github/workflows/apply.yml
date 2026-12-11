@@ -36,6 +36,7 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
           REPO: ${{ github.repository }}
         run: |
           SHOULD_RUN="false"
@@ -86,6 +87,29 @@ jobs:
               fi
               echo "🔄 Drain mode selected and confirmed."
               APPLY_MODE="drain"
+            fi
+
+            # A docs-only merge (only *.md files and docs/) applies nothing, as with a skip marker, and cleanup still
+            # deletes its saved plan. A ticked drain or destroy box still runs. Anything unclear counts as not docs-only.
+            if [[ "$SHOULD_RUN" == "true" && "$APPLY_MODE" == "normal" ]]; then
+              DOCS_ONLY="false"
+              # The files API lists at most 3000 files.
+              if [[ "$PR_CHANGED_FILES" =~ ^[0-9]+$ ]] && (( PR_CHANGED_FILES > 0 && PR_CHANGED_FILES <= 3000 )); then
+                # A rename lists its old path too: moving main.tf into docs/ is not docs-only.
+                FILES=$(gh api "repos/$REPO/pulls/$PR_NUMBER/files" --paginate \
+                  --jq '.[] | .filename, (.previous_filename // empty)')
+                DOCS_ONLY="true"
+                while IFS= read -r FILE; do
+                  case "$FILE" in
+                    *.md | docs/?*) ;;
+                    *) DOCS_ONLY="false" ;;
+                  esac
+                done <<< "$FILES"
+              fi
+              if [[ "$DOCS_ONLY" == "true" ]]; then
+                echo "⛔ Only *.md files and docs/ changed: nothing to apply."
+                SHOULD_RUN="false"
+              fi
             fi
 
           elif [[ "$PR_MERGED" == "false" ]]; then

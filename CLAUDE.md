@@ -9,7 +9,10 @@ overview is `../CLAUDE.md`.
 - **Merging a PR into `main` is an apply** (`apply.yml`, `pull_request: closed`; not `pull_request_target`,
   which GitHub blocks on public repos by default since 2026-12-02). It applies the plan saved by the PR's
   `validate-and-plan.yml` run, which includes *all* drift, not just the diff.
-  Only `README.md`/`renovate.json` are path-ignored: docs-only PRs need `[skip ci]` in the PR title.
+  A merged PR that changes only Markdown files (`*.md`, any folder) and `docs/` applies nothing: `check-conditions`
+  reads the PR's file list (old paths of renames too) and stops as for a skip marker, unless the drain or destroy
+  box is ticked. Its plan still runs, so required checks report. An unreadable or over-3000 file list applies.
+  `README.md`/`renovate.json`-only PRs are path-ignored and get no run at all.
 - The skip marker goes in the PR title or body only, never in a commit message: GitHub may read a marker in a
   commit message itself, and then no run exists at all.
 - Every PR into `main` that is closed makes an `apply.yml` run, unless it touches only the path-ignored files.
@@ -20,7 +23,7 @@ overview is `../CLAUDE.md`.
 - Outside destroy mode only a manual dispatch makes a fresh plan; every other event needs the saved plan.
 - A merged fork PR gets no secrets: it fails at the plan download (destroy mode: at `terraform init`, with the
   lock held).
-- `cleanup` deletes `pr-<n>/` for every closed PR (merged, unmerged, skip marker, destroy mode). It keeps the
+- `cleanup` deletes `pr-<n>/` for every closed PR (merged, unmerged, skip marker, docs-only, destroy mode). It keeps the
   plan when `check-conditions` or the apply failed or was cancelled, so a re-run of the failed job can use it.
   Re-run only if no apply has changed the state since the plan was saved. A stale plan fails after the lock
   moved to `applying`, and the lock stays held.

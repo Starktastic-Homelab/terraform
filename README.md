@@ -154,9 +154,10 @@ comes back clean it comments and closes the issue.
 | `format.yml` | pull request, manual | Runs `terraform fmt` and Prettier on YAML and JSON, and commits the result |
 | `readme-images.yml` | pull request that touches Markdown or `docs/diagrams/` | Checks that every image a Markdown file references exists |
 
-`validate-and-plan.yml` and `apply.yml` ignore changes to `README.md` and `renovate.json` only. Any other
-merged pull request is an apply, including one that touches nothing but `docs/`; put `[skip ci]` in its
-title.
+`validate-and-plan.yml` and `apply.yml` ignore changes to `README.md` and `renovate.json` only. A merged pull
+request that changes nothing but Markdown files and `docs/` still gets its plan and an `apply.yml` run, but
+`check-conditions` sees the file list and applies nothing, unless the drain or destroy box is ticked. Any other
+merged pull request is an apply.
 
 ## Run it
 

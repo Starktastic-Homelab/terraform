@@ -298,28 +298,78 @@ class ApplyWorkflow(unittest.TestCase):
 class CheckConditions(unittest.TestCase):
     """apply.yml's check-conditions script, run under bash against a fake gh."""
     GH = 'pr view 7 --repo o/r --json commits --jq .commits[-1].messageHeadline + " " + .commits[-1].messageBody\n'
+    FILES = 'api repos/o/r/pulls/7/files --paginate --jq .[] | .filename, (.previous_filename // empty)\n'
 
     def check(self, **env):
         box = Sandbox(self)
-        box.fake('gh', 'echo "$*" >> "$CALLS"\necho "$LAST_COMMIT"\nexit "${GH_EXIT:-0}"\n')
+        # The fake prints what gh's --jq would: the last commit for pr view, one path a line for the files API.
+        box.fake('gh', 'echo "$*" >> "$CALLS"\nif [ "$1" = api ]; then printf "%s\\n" "$FILES"; '
+                       'exit "${API_EXIT:-0}"; fi\necho "$LAST_COMMIT"\nexit "${GH_EXIT:-0}"\n')
         script = step(workflow('apply.yml')['jobs']['check-conditions'], 'id', 'check')['run']
         base = {'EVENT_NAME': 'pull_request', 'PR_MERGED': '', 'PR_TITLE': 'Bump provider', 'PR_BODY': '',
-                'PR_NUMBER': '7', 'REPO': 'o/r', 'LAST_COMMIT': 'Bump provider'}
+                'PR_NUMBER': '7', 'PR_CHANGED_FILES': '1', 'REPO': 'o/r', 'LAST_COMMIT': 'Bump provider',
+                'FILES': 'main.tf'}
         return box, box.run(script, {**base, **env}, shell='bash')
 
     def test_dispatch_and_merged_run_closed_and_skipped_do_not(self):
         for env, should_run, asks_gh in [
-                ({'EVENT_NAME': 'workflow_dispatch'}, 'true', False),
-                ({'PR_MERGED': 'true'}, 'true', True),
-                ({'PR_MERGED': 'true', 'PR_TITLE': 'Docs [skip ci]'}, 'false', True),
-                ({'PR_MERGED': 'true', 'LAST_COMMIT': 'docs [ci skip]'}, 'false', True),
-                ({'PR_MERGED': 'true', 'PR_BODY': 'Notes\n[no ci]\n'}, 'false', True),
-                ({'PR_MERGED': 'false'}, 'false', False)]:
+                ({'EVENT_NAME': 'workflow_dispatch'}, 'true', ''),
+                ({'PR_MERGED': 'true'}, 'true', self.GH + self.FILES),
+                ({'PR_MERGED': 'true', 'PR_TITLE': 'Docs [skip ci]'}, 'false', self.GH),
+                ({'PR_MERGED': 'true', 'LAST_COMMIT': 'docs [ci skip]'}, 'false', self.GH),
+                ({'PR_MERGED': 'true', 'PR_BODY': 'Notes\n[no ci]\n'}, 'false', self.GH),
+                ({'PR_MERGED': 'false'}, 'false', '')]:
             with self.subTest(env=env):
                 box, run = self.check(**env)
                 self.assertEqual(run.returncode, 0, run.stderr)
                 self.assertEqual(box.outputs(), {'should_run': should_run, 'apply_mode': 'normal'})
-                self.assertEqual(box.read('calls'), self.GH if asks_gh else '')
+                self.assertEqual(box.read('calls'), asks_gh)
+
+    def test_docs_only_merge_applies_nothing(self):
+        merged = {'PR_MERGED': 'true'}
+        for env, should_run in [
+                ({'FILES': 'README.md\ndocs/storage-safe-maintenance.md', 'PR_CHANGED_FILES': '2'}, 'false'),
+                ({'FILES': 'docs/diagrams/apply-flow.svg\n.github/PULL_REQUEST_TEMPLATE.md', 'PR_CHANGED_FILES': '2'},
+                 'false'),
+                ({'FILES': 'docs/superpowers/plans/x.md\nCLAUDE.md\nSECURITY.md', 'PR_CHANGED_FILES': '3'}, 'false'),
+                ({'FILES': 'docs/a.md\nmain.tf', 'PR_CHANGED_FILES': '2'}, 'true'),
+                ({'FILES': 'storage/terraform.tfvars', 'PR_CHANGED_FILES': '1'}, 'true'),
+                # A rename lists both paths: main.tf moved into docs/ removes main.tf.
+                ({'FILES': 'docs/main.md\nmain.tf', 'PR_CHANGED_FILES': '1'}, 'true'),
+                ({'FILES': 'docs.tf', 'PR_CHANGED_FILES': '1'}, 'true'),
+                ({'FILES': 'docs', 'PR_CHANGED_FILES': '1'}, 'true'),
+                ({'FILES': 'readme.md.tf', 'PR_CHANGED_FILES': '1'}, 'true'),
+                # An empty list is never docs-only.
+                ({'FILES': '', 'PR_CHANGED_FILES': '1'}, 'true')]:
+            with self.subTest(env=env):
+                box, run = self.check(**merged, **env)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(box.outputs(), {'should_run': should_run, 'apply_mode': 'normal'})
+                self.assertEqual(box.read('calls'), self.GH + self.FILES)
+
+    def test_docs_only_check_never_skips_on_a_missing_or_capped_count(self):
+        # Beyond 3000 files the API list is cut short; without a count the list cannot be trusted. Both apply.
+        for count in ('', '0', '3001', 'x', '1 2', '-1'):
+            with self.subTest(count=count):
+                box, run = self.check(PR_MERGED='true', FILES='README.md', PR_CHANGED_FILES=count)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(box.outputs(), {'should_run': 'true', 'apply_mode': 'normal'})
+                self.assertEqual(box.read('calls'), self.GH)
+
+    def test_docs_only_pr_with_a_ticked_mode_still_runs(self):
+        confirm = '- [x] I confirm the destructive action selected above\n'
+        for box_line, mode in [('- [x] Drain cluster nodes before apply\n', 'drain'),
+                               ('- [x] Destroy and recreate infrastructure before apply\n', 'destroy')]:
+            with self.subTest(mode=mode):
+                box, run = self.check(PR_MERGED='true', FILES='docs/a.md', PR_BODY=box_line + confirm)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(box.outputs(), {'should_run': 'true', 'apply_mode': mode})
+                self.assertEqual(box.read('calls'), self.GH)
+
+    def test_files_api_failure_fails_closed(self):
+        box, run = self.check(PR_MERGED='true', FILES='README.md', API_EXIT='1')
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(box.read('output'), '')
 
     def test_unknown_merged_flag_fails_closed(self):
         # An empty payload or an event added later must be a red run, never a green run that applied nothing.
@@ -339,7 +389,7 @@ class CheckConditions(unittest.TestCase):
                          ('ubuntu-latest', False, False, False))
         self.assertEqual(check['env'], {
             'GH_TOKEN': '${{ github.token }}', 'EVENT_NAME': '${{ github.event_name }}', 'REPO': '${{ github.repository }}',
-            **{'PR_' + k.upper(): '${{ github.event.pull_request.%s }}' % k for k in ('merged', 'title', 'body', 'number')}})
+            **{'PR_' + k.upper(): '${{ github.event.pull_request.%s }}' % k for k in ('merged', 'title', 'body', 'number', 'changed_files')}})
 
 
 class Cleanup(unittest.TestCase):
