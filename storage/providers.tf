@@ -17,7 +17,7 @@ terraform {
   required_providers {
     proxmox = {
       source = "bpg/proxmox"
-      # ADR 0017's lab qualified 0.118.0; 0.119.0-0.124.0 were reviewed from source and release notes (2026-11-24, 0.124.0 on 2026-11-26).
+      # ADR 0017's lab qualified 0.118.0; 0.119.0-0.124.0 were reviewed from source and release notes (2026-11-24, 0.124.0 on 2026-11-26); 0.126.0 from its release notes and a clean plan (2026-12-14).
       version = "0.126.0"
     }
   }
