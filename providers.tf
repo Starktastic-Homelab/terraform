@@ -18,7 +18,7 @@ terraform {
     proxmox = {
       source = "bpg/proxmox"
       # The storage/ pin (#266); the k3s VMs were adopted on it by import (ADR 0017 D50, terraform#267).
-      version = "0.126.0"
+      version = "0.127.0"
     }
   }
 }
