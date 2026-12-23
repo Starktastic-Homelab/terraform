@@ -6,26 +6,10 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import zipfile
 import check_clone_source
 from maintenance_lock import acquire, verify, release, advance
 from adoption_gate import adoption_violations, import_blocks
 from k3s_replace_guard import k3s_replacements
-
-
-def stale_plan(run, plans):
-    """True only when the saved plan's state snapshot provably differs from the current state.
-
-    terraform apply makes the same lineage+serial check, but only after a drain; this makes it before one.
-    Neither state is printed: both may hold secrets."""
-    try:
-        with zipfile.ZipFile(plans / 'plan.tfplan') as archive:
-            planned = json.loads(archive.read('tfstate'))
-        current = json.loads(run('terraform', 'state', 'pull', capture=True).stdout)
-        return (planned['lineage'], planned['serial']) != (current['lineage'], current['serial'])
-    except Exception:
-        print('::warning::Could not compare the saved plan with the current state; terraform apply still checks it', flush=True)
-        return False
 
 
 def execute(mode, saved_plan, root=Path('/maintenance'), workdir=None):
@@ -128,9 +112,6 @@ def execute(mode, saved_plan, root=Path('/maintenance'), workdir=None):
                 print('::notice::k3s VM replace: draining first (D41): ' + ', '.join(replaces), flush=True)
                 mode = 'drain'  # the lock keeps its terraform-normal name
         if mode == 'drain':
-            if saved_plan and stale_plan(run, plans):
-                release(root, owner, nonce)  # nothing has changed yet, so the refusal holds no lock
-                raise SystemExit('Refusing apply: saved plan is stale; re-run the PR plan')
             nodes = json.loads(run('kubectl', 'get', 'nodes', '-o', 'json', capture=True).stdout)['items']
             workers = []; masters = []
             for node in nodes:
