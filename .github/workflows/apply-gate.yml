@@ -1,0 +1,58 @@
+name: Apply gate
+
+# Merging a PR applies its saved plan. This check is the approval: it passes for a packer manifest PR or with the
+# label apply-approved. It runs the PR's own copy of this file, so it guards against mistakes only.
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# One run at a time per PR, none cancelled: the run of a push must always get to remove the label.
+concurrency:
+  group: apply-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  gate:
+    name: Apply gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event.action }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          # A failed read counts as "not packer-class": the script must still reach the label removal below.
+          FILES=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[].filename') || FILES='?'
+          if [[ "$HEAD_REPO" == "$REPO" && "$HEAD_REF" == packer-build-* && "$FILES" == "packer-manifest.json" ]]; then
+            echo "✅ Packer-class PR: only packer-manifest.json, from $HEAD_REF."
+            exit 0
+          fi
+          # An edit of the title, body (the mode boxes) or base voids the label like a push.
+          if [[ "$ACTION" == "synchronize" || "$ACTION" == "reopened" || "$ACTION" == "edited" ]]; then
+            # The token's own label event starts no run, so this run is the red one. 404 = the label was not set.
+            gh api -X DELETE "repos/$REPO/issues/$PR_NUMBER/labels/apply-approved" > /dev/null 2>&1 || true
+          fi
+          # Live labels, not the event payload: a run may start long after its event.
+          LABELS=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/labels" --jq '.[].name')
+          if [[ "$ACTION" != "synchronize" && "$ACTION" != "reopened" && "$ACTION" != "edited" ]] && grep -qxF apply-approved <<< "$LABELS"; then
+            echo "✅ Label apply-approved is set."
+            exit 0
+          fi
+          if grep -qxF apply-approved <<< "$LABELS"; then
+            echo "❌ New commits or an edit, and the label apply-approved could not be removed: remove it by hand."
+          else
+            echo "❌ Not a packer-class PR: read the plan comment for this commit, then add the label apply-approved."
+          fi
+          exit 1

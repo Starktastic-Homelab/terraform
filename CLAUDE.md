@@ -62,8 +62,20 @@ overview is `../CLAUDE.md`.
   normal mode only, after the k3s step, through `maintenance_apply.py --chdir storage` under the same lock; never on
   dispatch or in destroy mode, and it never dispatches Ansible. Without `storage/terraform.tfvars` its plan, apply
   and drift steps do nothing.
-- Branch protection: required checks, 0 approvals, admin bypass. TODO(ben): verify intended policy
-  (Packer-triggered base-VM applies auto-approved; template changes need PR approval); unenforced today.
+- Branch protection on `main`: required checks `Terraform validate and plan`, `Format Terraform, YAML and JSON
+  files`, `maintenance-tests`, `Offline cluster rebuild policy` and `Apply gate`; branch up to date; linear history;
+  no force pushes; 0 approvals; admins can bypass. A PR that touches only `README.md` or `renovate.json` gets no
+  plan and no test checks, so it merges only with `--admin`.
+- **Apply gate** (`apply-gate.yml`, check `Apply gate`): it passes for a packer-class PR (changed files exactly
+  `packer-manifest.json`, head branch `packer-build-*`, same repo) or with the label `apply-approved`. A push or a
+  reopen removes the label. The person who merges sets the label after reading the plan comment of that head
+  commit, and sets it last: when every other check of the head is done and the comment names that commit. An agent
+  sets it only after Ben's OK for that PR and that head. A docs-only PR applies nothing and still needs the label.
+  A re-run of the plan job saves a new plan under the same commit and keeps the label: once the plan has been read,
+  re-run no job of that plan run; push instead. If `storage_hold_fence` is 0 and the plan replaces a k3s VM or
+  VM 101: add `hold_fence` first, remove it last (apps `docs/runbooks/storage-vm-fencing.md`). The gate runs the
+  PR's own copy of the workflow and admins can bypass it, so it guards against mistakes, not against a hostile PR.
+  An edit of the PR's title, body (the mode boxes) or base removes the label too, as a push does.
 
 ## Commands
 
@@ -74,7 +86,7 @@ python3 scripts/tests/test-rebuild-cohort.py          # temp copy, no backend, n
                                                       # terraform (TERRAFORM=) + providers (COHORT_PLUGIN_DIR=)
 PYTHONPATH=<ansible@main>/scripts python3 scripts/tests/test-maintenance-workflow.py  # PyYAML
 python3 scripts/tests/test-adoption-gate.py
-python3 scripts/tests/test-storage-ci.py               # workflow wiring + step scripts under sh (check-conditions under bash); PyYAML
+python3 scripts/tests/test-storage-ci.py               # workflow wiring + step scripts under sh (check-conditions and the apply gate under bash); PyYAML
 python3 scripts/check-readme-images.py
 ```
 

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/diagrams/banner.svg" alt="terraform, stage 2 of 4 of Starktastic Homelab: three K3s VMs on Proxmox with 16 vCPU and 60 GB of memory, cloned from the template and applied on merge by five workflows.">
+  <img src="docs/diagrams/banner.svg" alt="terraform, stage 2 of 4 of Starktastic Homelab: three K3s VMs on Proxmox with 16 vCPU and 60 GB of memory, cloned from the template and applied on merge by six workflows.">
 </p>
 
 <p align="center">
@@ -109,6 +109,13 @@ the pull request's head commit and no other. Before it takes the lock, `scripts/
 saved plan that changes something with the current state. It refuses a stale plan, a plan it cannot compare, and
 a pair of plans that change both roots. A refusal changes nothing and takes no lock.
 
+**A merge needs an approval.** The required check `Apply gate` passes for packer's manifest pull request (only
+`packer-manifest.json`, from a `packer-build-*` branch of this repository) and otherwise only with the label
+`apply-approved`. The person who merges sets the label after reading the plan comment of that head commit; a new
+push, a reopen or an edit of the title, body or base removes it. A pull request that changes only documentation
+applies nothing and still needs the label. The check runs the pull request's own copy of the workflow and admins
+can bypass it: it catches mistakes, not a hostile change.
+
 **The apply holds a lock.** The `apply` job runs `scripts/maintenance_apply.py` on the self-hosted runner
 with the runner's `/var/lib/homelab-maintenance` directory mounted. The lock helper comes from the
 ansible repository at `main`, and ansible's deploy takes the same lock. The script acquires the
@@ -146,7 +153,7 @@ comes back clean it comments and closes the issue.
 | `scripts/apply_preflight.py` | Refuses a stale saved plan before the lock |
 | `scripts/adoption_gate.py` | Refuses an adoption plan that changes more than provider-only settings |
 | `scripts/tests/` | The two offline suites that `validate-and-plan.yml` runs |
-| `.github/workflows/` | The five workflows below |
+| `.github/workflows/` | The six workflows below |
 | `.github/actions/s3-cp/` | Composite action that copies the plan to and from the bucket |
 | `.github/PULL_REQUEST_TEMPLATE.md` | The mode checkboxes |
 | `docs/` | The maintenance runbook and the diagrams on this page |
@@ -160,11 +167,12 @@ comes back clean it comments and closes the issue.
 | `drift.yml` | daily 08:00 UTC, manual | Plans against the live state; opens, comments on or closes the drift issue |
 | `format.yml` | pull request, manual | Runs `terraform fmt` and Prettier on YAML and JSON, and commits the result |
 | `readme-images.yml` | pull request that touches Markdown or `docs/diagrams/` | Checks that every image a Markdown file references exists |
+| `apply-gate.yml` | pull request opened, pushed to, reopened, edited, labelled or unlabelled | The required check `Apply gate`: passes for packer's manifest pull request or with the label `apply-approved`, and removes the label on a push, a reopen or an edit |
 
 `validate-and-plan.yml` and `apply.yml` ignore changes to `README.md` and `renovate.json` only. A merged pull
 request that changes nothing but Markdown files and `docs/` still gets its plan and an `apply.yml` run, but
-`check-conditions` sees the file list and applies nothing, unless the drain or destroy box is ticked. Any other
-merged pull request is an apply.
+`check-conditions` sees the file list and applies nothing, unless the drain or destroy box is ticked. It still
+needs the label `apply-approved`. Any other merged pull request is an apply.
 
 ## Run it
 
@@ -197,8 +205,8 @@ terraform init
 terraform plan
 ```
 
-To change the cluster, open a pull request, read the plan comment, tick a mode if the change needs one,
-and merge.
+To change the cluster, open a pull request, read the plan comment for its head commit, tick a mode if the
+change needs one, add the label `apply-approved`, and merge.
 
 ## Operations
 

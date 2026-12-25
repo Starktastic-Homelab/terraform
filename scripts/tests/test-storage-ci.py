@@ -393,6 +393,58 @@ class CheckConditions(unittest.TestCase):
             **{'PR_' + k.upper(): '${{ github.event.pull_request.%s }}' % k for k in ('merged', 'title', 'body', 'number', 'changed_files')}})
 
 
+class ApplyGate(unittest.TestCase):
+    """apply-gate.yml's step, run under bash against a fake gh."""
+
+    def gate(self, files='main.tf', labels='', **env):
+        box = Sandbox(self)
+        box.fake('gh', 'echo "$*" >> "$CALLS"\ncase "$*" in\n'
+                       '  *DELETE*) [ "${DELETE_EXIT:-0}" = 0 ] && : > "$HOME/removed"; exit "${DELETE_EXIT:-0}";;\n'
+                       '  */files*) [ "${FILES_EXIT:-0}" = 0 ] || exit "$FILES_EXIT"; printf "%s\\n" "$FILES";;\n'
+                       '  */labels*) [ -f "$HOME/removed" ] || printf "%s\\n" "$LABELS";;\nesac\n')
+        script = step(workflow('apply-gate.yml')['jobs']['gate'], 'id', 'gate')['run']
+        base = {'REPO': 'o/r', 'PR_NUMBER': '7', 'ACTION': 'opened', 'HEAD_REF': 'feat/x', 'HEAD_REPO': 'o/r',
+                'FILES': files, 'LABELS': labels}
+        run = box.run(script, {**base, **env}, shell='bash')
+        return run.returncode, [c for c in box.read('calls').splitlines() if 'DELETE' in c]
+
+    def test_packer_class_needs_the_file_the_branch_and_the_repo(self):
+        packer = dict(files='packer-manifest.json', HEAD_REF='packer-build-154')
+        for action in ('opened', 'synchronize', 'reopened', 'edited', 'labeled', 'unlabeled'):
+            self.assertEqual(self.gate(**packer, ACTION=action), (0, []), action)  # never touches the label
+        for other in (dict(packer, files='packer-manifest.json\nterraform.tfvars'), dict(packer, files='terraform.tfvars'),
+                      dict(packer, files=''), dict(packer, HEAD_REF='feat/packer-build-154'),
+                      dict(packer, HEAD_REF='packer-build-154', HEAD_REPO='fork/r')):
+            with self.subTest(other=other):
+                self.assertEqual(self.gate(**other)[0], 1)
+
+    def test_label_passes_until_a_push(self):
+        self.assertEqual(self.gate(labels='bug')[0], 1)
+        for action in ('opened', 'labeled', 'unlabeled'):
+            self.assertEqual(self.gate(labels='bug\napply-approved', ACTION=action), (0, []), action)
+        self.assertEqual(self.gate(labels='not-apply-approved', ACTION='labeled')[0], 1)
+        for action in ('synchronize', 'reopened', 'edited'):  # edited: a ticked mode box or a new base
+            code, deletes = self.gate(labels='apply-approved', ACTION=action)
+            self.assertEqual((code, deletes), (1, ['api -X DELETE repos/o/r/issues/7/labels/apply-approved']), action)
+            # A fork's read-only token cannot remove the label: still red.
+            self.assertEqual(self.gate(labels='apply-approved', ACTION=action, DELETE_EXIT='1')[0], 1)
+            # A failed files read still removes the label.
+            self.assertEqual(self.gate(labels='apply-approved', ACTION=action, FILES_EXIT='1'),
+                             (1, ['api -X DELETE repos/o/r/issues/7/labels/apply-approved']), action)
+
+    def test_always_reports_and_runs_in_order(self):
+        doc = workflow('apply-gate.yml')
+        self.assertEqual(doc[True], {'pull_request': {'branches': ['main'], 'types': [
+            'opened', 'reopened', 'synchronize', 'edited', 'labeled', 'unlabeled']}})  # no paths filter: a required check
+        self.assertEqual(doc['permissions'], {'contents': 'read', 'pull-requests': 'write'})
+        self.assertEqual(doc['concurrency'], {'group': 'apply-gate-${{ github.event.pull_request.number }}',
+                                              'cancel-in-progress': False, 'queue': 'max'})
+        self.assertEqual(list(doc['jobs']), ['gate'])
+        self.assertEqual(doc['jobs']['gate']['name'], 'Apply gate')  # the required check's name
+        self.assertNotIn('${{', step(doc['jobs']['gate'], 'id', 'gate')['run'])
+        self.assertFalse(any('uses' in s for s in doc['jobs']['gate']['steps']))  # no checkout: no PR code runs
+
+
 class Cleanup(unittest.TestCase):
     """apply.yml's cleanup step, run under sh against a fake aws."""
 
