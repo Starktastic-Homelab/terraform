@@ -36,7 +36,3 @@ storage_nic = {
   base_cidr    = "10.99.2.0/24"
   start_offset = 21
 }
-
-# Retained CSI requires the old worker cohort to disappear on a fresh control plane.
-# First enablement replaces both workers; later worker-only changes stay independent.
-rebuild_workers_with_control_plane = true

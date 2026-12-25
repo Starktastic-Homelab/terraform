@@ -108,12 +108,6 @@ variable "ssh_pub_keys" {
   description = "SSH public keys to inject via cloud-init for the default user (scripts/bpg_env.sh splits TF_VAR_ssh_pub_key)"
 }
 
-variable "rebuild_workers_with_control_plane" {
-  description = "Recreate every worker when control-plane VM identity changes; enable during reviewed CSI activation"
-  type        = bool
-  default     = false
-}
-
 variable "storage_nic" {
   type = object({
     bridge       = string

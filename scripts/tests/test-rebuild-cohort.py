@@ -36,8 +36,6 @@ GENERATION = {node: MODULE[node] + '.terraform_data.generation' for node in NODE
 BPG_PROVIDER = 'provider["registry.terraform.io/bpg/proxmox"]'
 DATA_PROVIDER = 'provider["terraform.io/builtin/terraform"]'
 NEW_IMAGE = '-var=base_vm_name=new-template'
-NEW_MAC = 'BC:24:11:00:00:02'
-FLAG_OFF = '-var=rebuild_workers_with_control_plane=false'
 INDEX0 = dict(type='index', value=dict(value=0, type='number'))
 PASSWORD = [dict(type='get_attr', value='initialization'), INDEX0, dict(type='get_attr', value='user_account'), INDEX0,
             dict(type='get_attr', value='password')]
@@ -239,34 +237,25 @@ class Cohort(unittest.TestCase):
             # Live ciupgrade: 0. Unset, bpg sends nothing on create and PVE upgrades on first boot (vm.go:3765-3771).
             self.assertIs(change(document, node)['after']['initialization'][0].get('upgrade'), False, node)
 
-    def test_master_replace_replaces_workers(self):
+    def test_master_only_replace_keeps_workers_and_is_refused(self):
+        # CI never passes -replace; this is the plan the guard exists for (a new control plane is a new cluster).
+        from k3s_replace_guard import new_master_keeps_workers
         document = self.plan(self.post_adoption_state(), '-replace=' + MASTER)
-        self.assert_vms(document, {node: ['delete', 'create'] for node in NODES})
-        # U7: the new master's incarnation (its first MAC) is unknown until it exists.
-        self.assertTrue(change(document, MASTER)['after_unknown']['network_device'][0].get('mac_address'))
-
-    def test_interrupted_apply_retry_still_replaces_workers(self):
-        state = self.post_adoption_state()
-        find(state, MASTER)['network_device'][0]['mac_address'] = NEW_MAC  # the master was replaced, then the run stopped
-        document = self.plan(state)
-        self.assert_vms(document, {MASTER: ['no-op'], WORKERS[0]: ['delete', 'create'], WORKERS[1]: ['delete', 'create']})
-        self.set_generation(state, document, WORKERS[0])  # then worker 0 was replaced too
-        self.assert_vms(self.plan(state), {MASTER: ['no-op'], WORKERS[0]: ['no-op'], WORKERS[1]: ['delete', 'create']})
+        self.assert_vms(document, {MASTER: ['delete', 'create'], WORKERS[0]: ['no-op'], WORKERS[1]: ['no-op']})
+        self.assertIn(WORKERS[1], new_master_keeps_workers(document))
+        self.assertEqual(new_master_keeps_workers(self.plan(self.post_adoption_state(), '-replace=' + WORKERS[0])), '')
 
     def test_failed_destroy_retry_needs_nonce_bump(self):
         # D50(i): the generations moved to the new image, the destroys failed, the VMs are the old ones.
         state = self.post_adoption_state()
-        self.set_generation(state, self.plan(state, NEW_IMAGE), MASTER)
-        document = self.plan(state, NEW_IMAGE)  # the master keeps its MAC, so the worker inputs are known now
-        for node in WORKERS:
+        document = self.plan(state, NEW_IMAGE)
+        for node in NODES:
             self.set_generation(state, document, node)
         self.assert_vms(self.plan(state, NEW_IMAGE), {node: ['no-op'] for node in NODES})  # the loss, asserted
-        self.assert_vms(self.plan(state, NEW_IMAGE, '-var=rebuild_nonce=1'),
-                        {node: ['delete', 'create'] for node in NODES})
-
-    def test_no_rebuild_flag_keeps_workers(self):
-        document = self.plan(self.post_adoption_state(FLAG_OFF), FLAG_OFF, '-replace=' + MASTER)
-        self.assert_vms(document, {MASTER: ['delete', 'create'], WORKERS[0]: ['no-op'], WORKERS[1]: ['no-op']})
+        document = self.plan(state, NEW_IMAGE, '-var=rebuild_nonce=1')
+        self.assert_vms(document, {node: ['delete', 'create'] for node in NODES})
+        from k3s_replace_guard import new_master_keeps_workers
+        self.assertEqual(new_master_keeps_workers(document), '')
 
 
 if __name__ == '__main__':
