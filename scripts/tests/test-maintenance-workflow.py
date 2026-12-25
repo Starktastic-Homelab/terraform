@@ -18,7 +18,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'scripts'))
 from maintenance_apply import execute
-from k3s_replace_guard import k3s_replacements
+from k3s_replace_guard import k3s_replacements, new_master_keeps_workers
 
 def vm(address,actions,type='proxmox_virtual_environment_vm',importing=False,**after):
     # Shape of `terraform show -json` for bpg/proxmox; a planned create carries its clone source (template 901).
@@ -328,6 +328,19 @@ class WorkflowTests(unittest.TestCase):
         self.assert_refused_before_drain('clone source 901')
         self.clone.assert_called_once_with(901,name=BASE)
 
+    def test_new_master_with_a_kept_worker_refuses_before_the_clone_check_and_the_drain(self):
+        for saved in [True,False]:
+            with self.subTest(saved=saved):
+                if saved:self.saved_plan()
+                self.commands=[];self.clone.reset_mock()
+                self.plan={'resource_changes':[vm(K3S_MASTER,['delete','create']),vm(K3S_WORKER,['no-op']),vm(K3S_WORKER1,['no-op'])],'variables':VARS}
+                with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):
+                    with self.assertRaisesRegex(SystemExit,'Refusing apply: this plan creates a control-plane VM'):execute('normal',saved,self.lock)
+                self.clone.assert_not_called()
+                self.assertFalse(any(cmd[0]=='kubectl' or cmd[:2]==['terraform','apply'] for cmd in self.commands))
+                self.assertFalse((self.lock/'operation.json').exists())
+                self.assertFalse(self.output.exists())
+
     def test_k3s_plan_without_base_vm_name_is_refused(self):
         self.saved_plan()
         # Control: the complete plan applies, so each refusal below comes from the missing input alone.
@@ -486,12 +499,34 @@ class K3sReplaceGuardTests(unittest.TestCase):
         self.assertEqual(k3s_replacements(self.PLAN),[K3S_WORKER,K3S_MASTER])
         self.assertEqual(k3s_replacements({}),[])
 
-    def test_replace_guard_cli_reports_without_failing(self):
+    def test_new_master_must_take_every_worker(self):
+        M,W0,W1=K3S_MASTER,K3S_WORKER,K3S_WORKER1
+        for name,changes,refused in [
+                ('first bootstrap',[(M,['create']),(W0,['create']),(W1,['create'])],False),
+                ('full replace',[(M,['delete','create']),(W0,['delete','create']),(W1,['create','delete'])],False),
+                ('worker-only replace',[(M,['no-op']),(W0,['delete','create']),(W1,['no-op'])],False),
+                ('master update',[(M,['update']),(W0,['no-op']),(W1,['no-op'])],False),
+                ('master replace, a worker removed',[(M,['delete','create']),(W0,['delete','create']),(W1,['delete'])],False),
+                ('master-only replace',[(M,['delete','create']),(W0,['no-op']),(W1,['no-op'])],True),
+                ('master gone, old workers',[(M,['create']),(W0,['no-op']),(W1,['no-op'])],True),
+                ('master replace, one worker updated',[(M,['delete','create']),(W0,['delete','create']),(W1,['update'])],True),
+                ('other modules and types',[(CANARY,['create']),(W0,['no-op'])],False)]:
+            with self.subTest(name):
+                message=new_master_keeps_workers({'resource_changes':[vm(a,actions) for a,actions in changes]})
+                self.assertEqual(bool(message),refused,message)
+                if refused:self.assertIn(M,message);self.assertIn(W1,message)
+        self.assertEqual(new_master_keeps_workers({}),'')
+
+    def test_replace_guard_cli_fails_only_on_a_refusal(self):
         script=ROOT/'scripts/k3s_replace_guard.py'
-        run=lambda plan:subprocess.run([sys.executable,'-I',str(script)],input=json.dumps(plan),text=True,capture_output=True,check=True).stdout
-        out=run(self.PLAN)
-        self.assertTrue(out.startswith('NOTICE: '),out);self.assertIn(K3S_WORKER,out);self.assertIn(K3S_MASTER,out)
-        self.assertEqual(run({'resource_changes':[]}).strip(),'No k3s VM replaces.')
+        run=lambda plan:subprocess.run([sys.executable,'-I',str(script)],input=json.dumps(plan),text=True,capture_output=True)
+        ok=run(K3S_REPLACE)
+        self.assertEqual(ok.returncode,0,ok.stderr);self.assertTrue(ok.stdout.startswith('NOTICE: '),ok.stdout);self.assertIn(K3S_WORKER,ok.stdout)
+        self.assertEqual(run({'resource_changes':[]}).stdout.strip(),'No k3s VM replaces.')
+        refused=run(self.PLAN)  # a created master beside an updated worker
+        self.assertEqual(refused.returncode,1,refused.stderr)
+        self.assertTrue(refused.stdout.startswith('NOTICE: '),refused.stdout);self.assertIn(K3S_MASTER,refused.stdout)
+        self.assertIn('\nREFUSED: this plan creates a control-plane VM',refused.stdout)
 
 class WiringTests(unittest.TestCase):
     def test_no_adoption_scaffolding_left(self):
@@ -670,10 +705,16 @@ class WiringTests(unittest.TestCase):
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertIn(expect,log)
                 self.assertFalse((Path(tmp)/'plan.json').exists())
-        # No pipe into tee (5.11): a guard crash must fail the step, not leave a comment without the D41 line.
-        with tempfile.TemporaryDirectory() as tmp:
-            result,_,log,_=self.run_plan_step(Path(tmp),{'resource_changes':[{'address':K3S_WORKER,'type':'proxmox_virtual_environment_vm'}]},2)
-            self.assertNotEqual(result.returncode,0)
+        # A refusal or a guard crash sets the gate: the saved plan leaves S3, the log is posted and a later step fails the job.
+        master_only={'resource_changes':[vm(K3S_MASTER,['delete','create']),vm(K3S_WORKER,['no-op'])]}
+        crash={'resource_changes':[{'address':K3S_WORKER,'type':'proxmox_virtual_environment_vm'}]}
+        for plan,expect in [(master_only,'REFUSED: this plan creates a control-plane VM'),(crash,None)]:
+            with self.subTest(expect=expect),tempfile.TemporaryDirectory() as tmp:
+                result,_,log,output=self.run_plan_step(Path(tmp),plan,2)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertIn('gate=1',output.splitlines())
+                if expect:self.assertIn(expect,log)
+                self.assertFalse((Path(tmp)/'plan.json').exists())
 
     def workflows(self):
         import yaml

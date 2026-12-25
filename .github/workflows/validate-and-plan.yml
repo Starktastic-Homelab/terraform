@@ -93,12 +93,13 @@ jobs:
             exit 1
           fi
 
-          # No pipes: under sh -e a failed show or guard fails the step instead of dropping the D41 line.
-          # The adoption gate warns here; scripts/maintenance_apply.py is the hard stop. Both print addresses and
-          # key names only. plan.json holds prior state: removed here and by the cleanup step.
+          # No pipes: under sh -e a failed show fails the step. A guard refusal, a guard crash and a failing adoption
+          # gate set GATE instead: the saved plan is removed, the log is still posted and a later step fails the job.
+          # scripts/maintenance_apply.py is the hard stop. Both scripts print addresses and key names only.
+          # plan.json holds prior state: removed here and by the cleanup step.
           terraform show -json plan.tfplan > plan.json
-          python3 scripts/k3s_replace_guard.py < plan.json >> plan.log
           GATE=0
+          python3 scripts/k3s_replace_guard.py < plan.json >> plan.log || GATE=1
           python3 scripts/adoption_gate.py --root . < plan.json > gate.log || GATE=1
           rm -f plan.json
           cat gate.log; cat gate.log >> plan.log

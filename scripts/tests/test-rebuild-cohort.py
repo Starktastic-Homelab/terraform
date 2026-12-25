@@ -206,6 +206,30 @@ class Cohort(unittest.TestCase):
         self.assertEqual(adoption_violations(document, str(self.root)), [])
         self.assertEqual(k3s_replacements(document), [])
 
+    def test_workers_follow_the_master_in_the_apply_graph(self):
+        # terraform graph -plan: "a" -> "b" means a waits for b. Creates are ordered by the config (depends_on); destroys
+        # by the dependencies an apply stored, which this refresh-off harness must seed (a real plan merges the config's).
+        state = self.post_adoption_state()
+        for item in state['resources']:
+            if item['module'].startswith('module.worker_nodes'):
+                item['instances'][0]['dependencies'] = ['module.master_nodes.%s.vm' % VM_TYPE,
+                                                        'module.master_nodes.terraform_data.generation']
+        self.plan(state, NEW_IMAGE)
+        edges = {}
+        for a, b in re.findall(r'"\[root\] ([^"]+)" -> "\[root\] ([^"]+)"', run(self.root, 'graph', '-plan=case.tfplan').stdout):
+            edges.setdefault(a, set()).add(b)
+
+        def waits_for(node, seen=None):
+            seen = set() if seen is None else seen
+            for target in edges.get(node, ()):
+                if target not in seen:
+                    seen.add(target)
+                    waits_for(target, seen)
+            return seen
+        for worker in WORKERS:
+            self.assertIn(MASTER, waits_for(worker), 'create order')
+            self.assertIn(worker + ' (destroy)', waits_for(MASTER + ' (destroy)'), 'destroy order')
+
     def test_new_image_replaces_all(self):
         document = self.plan(self.post_adoption_state(), NEW_IMAGE)
         self.assert_vms(document, {node: ['delete', 'create'] for node in NODES})
