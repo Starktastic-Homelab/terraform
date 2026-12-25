@@ -10,3 +10,6 @@ A plan that replaces a k3s VM drains every node first even when the drain box is
 
 - [ ] Destroy and recreate infrastructure before apply
 - [ ] I confirm the destructive action selected above
+
+Merging needs the label `apply-approved` (check `Apply gate`). Set it last, after reading the plan comment of the
+head commit. Packer's manifest pull request passes without it.
