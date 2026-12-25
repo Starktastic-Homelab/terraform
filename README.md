@@ -100,8 +100,9 @@ Ticking drain or destroy without the confirm box fails the run, and so does tick
 such as `[skip ci]` in the pull request title or body ends the run without an apply. Keep the marker out
 of commit messages: `check-conditions` reads the last one too, but GitHub may then start no run at all.
 Drain mode cordons everything first because draining one node at a time made the evicted pods pile onto
-the next node to be drained. A plan that replaces a k3s VM drains even with no box ticked, because a hard
-stop of the VM would cut the retained volumes staged on that worker; the plan comment says so before the merge.
+the next node to be drained. A plan that replaces a k3s VM drains even with no box ticked. The destroy is a guest
+shutdown that Proxmox forces after 240 s, so the drain unstages the retained volumes on every worker first, and
+a drain that fails stops the run before anything is destroyed; the plan comment says so before the merge.
 Destroy mode never drains.
 
 **Only the plan of the merged commit, and only a fresh one.** `apply.yml` downloads the plan that was saved for

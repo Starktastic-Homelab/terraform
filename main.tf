@@ -51,6 +51,9 @@ module "master_nodes" {
 }
 
 module "worker_nodes" {
+  # Order only: the workers are destroyed before the control plane and created after it (Step 15).
+  depends_on = [module.master_nodes]
+
   # Persist the control-plane incarnation in each worker's own generation, so a mismatch remains after an
   # interrupted apply. one(...).incarnation fails the plan unless there is exactly one control-plane VM.
   control_plane_incarnation = var.rebuild_workers_with_control_plane ? one(module.master_nodes).incarnation : null

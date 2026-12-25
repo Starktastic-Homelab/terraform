@@ -96,11 +96,12 @@ the saved plan before any drain or apply.
 
 ### k3s VM replace drains first (D41)
 
-Right after the adoption gate and the clone check, from the same parsed plan,
+Right after the adoption gate, the new-control-plane check (below) and the clone check, from the same parsed plan,
 `maintenance_apply.py` switches a normal-mode apply to drain when the plan replaces any
 `module.master_nodes[*]` or `module.worker_nodes[*]` VM (`scripts/k3s_replace_guard.py`), PR merge and
 dispatch alike; the lock keeps its `terraform-normal` name and `drained_nodes` is sent as in drain mode.
-Retained volumes are always staged on some worker, and stopping it without a drain would skip their unstage. The
+Retained volumes are always staged on some worker, and stopping it without a drain would skip their unstage: the
+destroy is a guest shutdown that Proxmox forces after 240 s. The drain fails closed before any mutation. The
 storage root (`--chdir`) never drains, a delete-only change does not switch, and destroy mode never
 drains. If the Kubernetes API is down, `kubectl get nodes` fails before any Terraform mutation and the
 lock is kept, as for every failed drain. The PR plan comment prints the replaced VMs on a `NOTICE:` line.
@@ -108,6 +109,13 @@ Before the lock, `apply.yml`'s step `Refuse a stale saved plan` (`scripts/apply_
 plan that changes something, in both roots: the lineage and serial of the state it was planned against must match
 `terraform state pull`. A stale plan, or one that cannot be compared, is refused with nothing changed and no lock
 taken. For a stale plan open a new PR.
+
+A plan that creates a control-plane VM (a create or a replace) and keeps a worker VM is refused: a new control
+plane is a new cluster, and nothing joins a kept worker to it (`new_master_keeps_workers` in
+`scripts/k3s_replace_guard.py`). The PR plan step prints `REFUSED:` in the plan comment, saves no plan and fails
+the check. `maintenance_apply.py` refuses again, PR merge and dispatch alike, after the adoption gate and before
+the clone check and any drain, and releases the lock: nothing has changed. The way out is a PR that bumps
+`rebuild_nonce` in `terraform.tfvars`, which replaces all three VMs. Destroy mode and the storage root are not checked.
 
 ### Coordinated control-plane replacement
 

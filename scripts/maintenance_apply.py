@@ -9,7 +9,7 @@ import subprocess
 import check_clone_source
 from maintenance_lock import acquire, verify, release, advance
 from adoption_gate import adoption_violations, import_blocks
-from k3s_replace_guard import k3s_replacements
+from k3s_replace_guard import k3s_replacements, new_master_keeps_workers
 
 
 def execute(mode, saved_plan, root=Path('/maintenance'), workdir=None):
@@ -72,6 +72,10 @@ def execute(mode, saved_plan, root=Path('/maintenance'), workdir=None):
             if gate:
                 release(root, owner, nonce)  # nothing has changed yet, so the refusal holds no lock
                 raise SystemExit('Refusing apply: adoption gate: ' + '; '.join(gate))
+            refusal = '' if workdir else new_master_keeps_workers(plan)
+            if refusal:
+                release(root, owner, nonce)  # nothing has changed yet, so the refusal holds no lock
+                raise SystemExit('Refusing apply: ' + refusal)
             creates = [c for c in plan.get('resource_changes', []) if c.get('type') == 'proxmox_virtual_environment_vm'
                        and 'create' in c['change']['actions']]
             if creates and workdir is None:

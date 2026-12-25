@@ -55,6 +55,9 @@ overview is `../CLAUDE.md`.
   required). Destroy = `destroy -auto-approve` then `apply -auto-approve`: everything is recreated.
   A plan that replaces a k3s VM runs as drain without the box, also from a dispatch (D41,
   `scripts/k3s_replace_guard.py`; the plan comment says so). Destroy mode never drains.
+  The same script refuses a plan that creates a control-plane VM and keeps a worker VM: the PR plan prints
+  `REFUSED:`, saves no plan and fails the check, and `maintenance_apply.py` refuses again after the adoption gate,
+  before the clone check and any drain, and releases the lock. The way out is a PR that bumps `rebuild_nonce`.
 - `workflow_dispatch` on `apply.yml` plans and applies that unreviewed plan (the adoption gate applies) and always
   dispatches Ansible. Packer's `packer-build-<run>` PRs replace every VM, so they drain first (D41).
 - **A PR may change one root**: the plan fails when both the k3s root and `storage/` plan changes, and the apply
@@ -130,7 +133,8 @@ next. Never commit `.terraform/`, `.terraform.lock.hcl` or `*.tfplan`.
   draining caused a rescheduling storm and lost etcd leadership
   (`docs/superpowers/specs/2026-09-01-k3s-drain-rescheduling-design.md`). Ansible uncordons (#228).
   A normal-mode apply switches to drain when the plan replaces a k3s VM (D41: retained volumes are always
-  staged on a worker, and a VM stop skips their unstage), so it needs the Kubernetes API.
+  staged on a worker, and a VM stop skips their unstage; the destroy is a guest shutdown that PVE forces after
+  240 s, and the drain fails closed before any mutation), so it needs the Kubernetes API.
 - `bpg/proxmox` is pinned to `0.127.0`, the same as `storage/`; a bump changes how the imported VMs are read,
   so re-run the cohort test and read the plan (Renovate groups it, no automerge). GPU VFs keep `pcie = false`
   (enabling it was reverted, #182).
