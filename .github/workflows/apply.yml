@@ -184,7 +184,7 @@ jobs:
           aws_secret_access_key: ${{ secrets.S3_SECRET_KEY }}
           aws_endpoint_url: ${{ secrets.S3_ENDPOINT }}
           source: |
-            s3://${{ secrets.S3_TF_PLAN_BUCKET }}/pr-${{ github.event.pull_request.number }}/
+            s3://${{ secrets.S3_TF_PLAN_BUCKET }}/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/
           destination: .
           recursive: 'true'
 
@@ -215,6 +215,10 @@ jobs:
           with os.fdopen(fd, 'w') as stream:
               stream.write(os.environ['KUBECONFIG_RAW'])
           PYTHON
+
+      # Before the first lock, for both roots: no later step may refuse between a k3s apply and the dispatch.
+      - name: Refuse a stale saved plan
+        run: python3 scripts/apply_preflight.py
 
       - name: Acquire ownership and execute infrastructure operation
         id: apply

@@ -45,7 +45,7 @@ class WorkflowTests(unittest.TestCase):
         self.env=patch.dict(os.environ,{'HOMELAB_RUNNER_INSTANCE':'runner','MAINTENANCE_OWNER':'terraform/test/1'})
         self.env.start();self.addCleanup(self.env.stop)
         self.commands=[];self.calls=[];self.fail=None
-        self.plan={'resource_changes':[]};self.state={'lineage':'L','serial':7}
+        self.plan={'resource_changes':[]}
         self.output=self.root/'output'
         self.output_env=patch.dict(os.environ,{'GITHUB_OUTPUT':str(self.output)})
         self.output_env.start();self.addCleanup(self.output_env.stop)
@@ -64,7 +64,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue((self.lock/'operation.json').exists())
         if self.fail and self.fail in ' '.join(args):raise subprocess.CalledProcessError(1,args)
         if args[:3]==['terraform','show','-json']:return subprocess.CompletedProcess(args,0,stdout=json.dumps(self.plan))
-        if args[:3]==['terraform','state','pull']:return subprocess.CompletedProcess(args,0,stdout=json.dumps(self.state))
         stdout=json.dumps({'items':[{'metadata':{'name':'worker','labels':{}}},
                                    {'metadata':{'name':'master','labels':{'node-role.kubernetes.io/control-plane':'true'}}},
                                    {'metadata':{'name':'held-worker','labels':{}},'spec':{'unschedulable':True}}]})
@@ -178,27 +177,6 @@ class WorkflowTests(unittest.TestCase):
         with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):execute('normal',True,self.lock,workdir='storage')
         self.assertFalse(any(cmd[0]=='kubectl' for cmd in self.commands))
         self.assertIn(('storage',['terraform','apply','plan.tfplan']),self.calls)
-
-    def zip_plan(self,serial):
-        # A saved plan is a zip whose tfstate entry is the state snapshot it was planned against.
-        with zipfile.ZipFile('plan.tfplan','w') as z:z.writestr('tfstate',json.dumps({'lineage':'L','serial':serial}))
-        Path('plan.exitcode').write_text('2')
-
-    def test_stale_saved_plan_refuses_before_the_drain(self):
-        self.zip_plan(6);self.plan=K3S_REPLACE
-        for mode in ['normal','drain']:
-            with self.subTest(mode=mode),patch('maintenance_apply.subprocess.run',side_effect=self.run_command):
-                self.commands=[]
-                with self.assertRaisesRegex(SystemExit,'saved plan is stale'):execute(mode,True,self.lock)
-                self.assertFalse(any(cmd[0]=='kubectl' or cmd[:2]==['terraform','apply'] for cmd in self.commands))
-                self.assertFalse((self.lock/'operation.json').exists())
-                self.assertFalse(self.output.exists())
-
-    def test_fresh_saved_plan_drains_and_applies(self):
-        self.zip_plan(7);self.plan=K3S_REPLACE
-        with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):execute('normal',True,self.lock)
-        self.assertLess(self.commands.index(['terraform','state','pull']),self.commands.index(['kubectl','get','nodes','-o','json']))
-        self.assert_drained_before_apply()
 
     def test_k3s_replace_with_api_down_keeps_the_lock(self):
         self.saved_plan();self.plan=K3S_REPLACE;self.fail='kubectl get nodes'
@@ -416,6 +394,80 @@ class WorkflowTests(unittest.TestCase):
                            ('no TF_VAR_base_vm_name',lambda:os.environ.pop('TF_VAR_base_vm_name')),
                            ('empty TF_VAR_base_vm_name',lambda:os.environ.update(TF_VAR_base_vm_name=''))]:
             with self.subTest(name):refuse(setup)
+
+class PreflightTests(unittest.TestCase):
+    """apply_preflight.py against fake terraform: no lock helper is imported, so no lock can be taken."""
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.cwd=os.getcwd();os.chdir(self.tmp.name);self.addCleanup(os.chdir,self.cwd)
+        self.calls=[];self.state={'.':{'lineage':'L','serial':7},'storage':{'lineage':'S','serial':3}};self.fail=None
+        spec=importlib.util.spec_from_file_location('apply_preflight',ROOT/'scripts/apply_preflight.py')
+        self.module=importlib.util.module_from_spec(spec);spec.loader.exec_module(self.module)
+        run=patch.object(self.module.subprocess,'run',side_effect=self.run_command);run.start();self.addCleanup(run.stop)
+
+    def run_command(self,args,**kwargs):
+        self.calls.append((kwargs.get('cwd'),args))
+        if self.fail and self.fail in ' '.join(args):raise subprocess.CalledProcessError(1,args)
+        return subprocess.CompletedProcess(args,0,stdout=json.dumps(self.state[kwargs['cwd']]))
+
+    def saved(self,root,code,lineage,serial,zipped=True):
+        Path(root).mkdir(exist_ok=True);(Path(root)/'plan.exitcode').write_text(code+'\n')
+        if zipped:
+            with zipfile.ZipFile(Path(root)/'plan.tfplan','w') as z:z.writestr('tfstate',json.dumps({'lineage':lineage,'serial':serial}))
+        else:(Path(root)/'plan.tfplan').write_bytes(b'fixture')
+
+    def test_fresh_changed_plan_passes_and_unchanged_roots_run_nothing(self):
+        self.saved('.','2','L',7);self.saved('storage','0','S',1)  # the unchanged root is not compared
+        self.module.main()
+        self.assertEqual(self.calls,[('.',['terraform','init','-input=false']),('.',['terraform','state','pull'])])
+        self.calls=[];self.saved('.','0','L',1);self.saved('storage','2','S',3)
+        self.module.main()
+        self.assertEqual([cwd for cwd,_ in self.calls],['storage','storage'])
+        self.calls=[];self.saved('storage','0','S',3)
+        self.module.main()
+        self.assertEqual(self.calls,[])  # a no-change merge never runs terraform
+
+    def test_stale_or_unreadable_plan_refuses(self):
+        for root,other in (('.','storage'),('storage','.')):
+            for name,plan,fail,pattern in [('serial',('L',6),None,'saved plan is stale'),('lineage',('X',7),None,'saved plan is stale'),
+                                           ('not a zip',None,None,'could not be compared'),('init fails',('L',7),'init','could not be compared'),
+                                           ('state pull fails',('L',7),'state pull','could not be compared')]:
+                with self.subTest(root=root,name=name):
+                    self.state={root:{'lineage':'L','serial':7}};self.fail=fail
+                    self.saved(other,'0','-',0)
+                    if plan:self.saved(root,'2',*plan)
+                    else:self.saved(root,'2','',0,zipped=False)
+                    with self.assertRaisesRegex(SystemExit,'Refusing apply: saved plan .*%s.* \\(root %s\\)'%(pattern.replace('saved plan ',''),re.escape(root))):self.module.main()
+                    self.assertFalse(any(a[0]!='terraform' or a[1] in('apply','destroy','plan') for _,a in self.calls))
+
+    def test_both_roots_changed_refuses_without_terraform(self):
+        self.saved('.','2','L',7);self.saved('storage','2','S',3)
+        with self.assertRaisesRegex(SystemExit,'one root \\(D25\\)'):self.module.main()
+        self.assertEqual(self.calls,[])
+
+    def test_no_saved_plan_is_left_to_maintenance_apply(self):
+        self.module.main()  # dispatch and destroy mode download nothing
+        self.assertEqual(self.calls,[])
+
+    def test_all_compares_unchanged_roots_too(self):
+        self.saved('.','0','L',7);self.saved('storage','0','S',2)
+        with self.assertRaisesRegex(SystemExit,'saved plan is stale \\(root storage\\)'):self.module.main(every=True)
+
+    def test_takes_no_lock_and_runs_before_the_first_lock(self):
+        import yaml
+        self.assertNotIn('maintenance_lock',(ROOT/'scripts/apply_preflight.py').read_text())
+        steps=yaml.safe_load((ROOT/'.github/workflows/apply.yml').read_text())['jobs']['apply']['steps']
+        runs=[s.get('run','') for s in steps]
+        check=next(i for i,r in enumerate(runs) if 'apply_preflight.py' in r)
+        self.assertEqual(runs[check].strip(),'python3 scripts/apply_preflight.py')
+        self.assertNotIn('if',steps[check])  # also on an unknown event; without plan files it does nothing
+        self.assertLess(next(i for i,s in enumerate(steps) if s.get('name')=='Download Terraform plan and exitcode from S3'),check)
+        self.assertLess(check,next(i for i,r in enumerate(runs) if 'maintenance_apply.py' in r))
+        plan=yaml.safe_load((ROOT/'.github/workflows/validate-and-plan.yml').read_text())['jobs']['validate-and-plan']['steps']
+        names=[s.get('name') for s in plan]
+        self.assertEqual(plan[names.index('Self-test the stale plan check')]['run'].strip(),'python3 scripts/apply_preflight.py --all')
+        self.assertLess(names.index('Create storage root plan'),names.index('Self-test the stale plan check'))
+        self.assertLess(names.index('Self-test the stale plan check'),names.index('Upload Terraform plan and exitcode to S3'))
 
 class K3sReplaceGuardTests(unittest.TestCase):
     PLAN={'resource_changes':[

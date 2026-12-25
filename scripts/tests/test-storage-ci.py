@@ -25,7 +25,7 @@ KEY2 = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
 FAKE_PM = dict(PM_API_URL='https://192.0.2.5:8006/api2/json', PM_API_TOKEN_ID='ci@pve!t', PM_API_TOKEN_SECRET='s')
 TEMPLATE = {'name': 'storage', 'artifact_id': '902', 'custom_data': {'vm_name': 'packer-storage-13.7.0-1'}}
 OTHER = {'name': 'k3s', 'artifact_id': '901', 'custom_data': {'vm_name': 'packer-k3s-13.7.0-1'}}
-PR = '/pr-${{ github.event.pull_request.number }}/'
+PR = '/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/'
 K3S_NAME = 'packer-k3s-13.7.0-1'
 K3S, OLD, STORAGE = ({'name': n, 'custom_data': {'vm_name': v}} for n, v in (
     ('k3s', K3S_NAME), ('debian-13', 'packer-debian-13.7.0-0'), ('storage', 'packer-storage-13.7.0-1')))
@@ -144,6 +144,7 @@ class PlanWorkflow(unittest.TestCase):
         self.assertEqual(upload['with']['source'].split(), ['plan.tfplan', 'plan.exitcode'])
         download = step(workflow('apply.yml')['jobs']['apply'], 'name', 'Download Terraform plan and exitcode from S3')
         self.assertTrue(download['with']['source'].strip().endswith(PR))
+        self.assertEqual(download['with']['source'].strip(), upload['with']['destination'])  # apply reads what the plan wrote
         self.assertEqual(download['with']['recursive'], 'true')
 
     def test_storage_plan_skips_without_tfvars(self):

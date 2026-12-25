@@ -146,12 +146,17 @@ jobs:
             exit 1
           fi
 
+      # A fresh plan must compare equal: this proves the check apply.yml runs before its lock (and a Terraform bump).
+      - name: Self-test the stale plan check
+        run: python3 scripts/apply_preflight.py --all
+
       # The saved plan holds prior state, so it goes straight to S3: an artifact
       # of this public repo is downloadable by anyone.
       - name: Install AWS CLI and bash for the local S3 composite action
         run: apk add --no-cache aws-cli bash
 
-      # apply.yml applies whatever sits under pr-<n>/storage/, so a plan from an earlier push must not outlive this one.
+      # apply.yml applies whatever sits under pr-<n>/<head sha>/storage/, so a plan from an earlier run of this commit
+      # must not outlive this one.
       - name: Remove stale storage root plan from S3
         if: steps.storage-plan.outputs.planned == 'false'
         env:
@@ -159,10 +164,10 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
           AWS_ENDPOINT_URL: ${{ secrets.S3_ENDPOINT }}
           AWS_REGION: us-east-1
-          STORAGE_PLAN_PREFIX: s3://${{ secrets.S3_TF_PLAN_BUCKET }}/pr-${{ github.event.pull_request.number }}/storage/
+          STORAGE_PLAN_PREFIX: s3://${{ secrets.S3_TF_PLAN_BUCKET }}/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/storage/
         run: aws s3 rm "$STORAGE_PLAN_PREFIX" --recursive --quiet
 
-      # A failed gate leaves no k3s saved plan, so a plan from an earlier, passing push cannot be applied.
+      # A failed gate leaves no k3s saved plan, so a plan from an earlier, passing run of this commit cannot be applied.
       - name: Remove the k3s plan from S3 after a failed adoption gate
         if: steps.plan.outputs.gate != '0'
         env:
@@ -170,7 +175,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
           AWS_ENDPOINT_URL: ${{ secrets.S3_ENDPOINT }}
           AWS_REGION: us-east-1
-          K3S_PLAN_PREFIX: s3://${{ secrets.S3_TF_PLAN_BUCKET }}/pr-${{ github.event.pull_request.number }}
+          K3S_PLAN_PREFIX: s3://${{ secrets.S3_TF_PLAN_BUCKET }}/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}
         run: |
           aws s3 rm "$K3S_PLAN_PREFIX/plan.tfplan" --quiet
           aws s3 rm "$K3S_PLAN_PREFIX/plan.exitcode" --quiet
@@ -185,7 +190,7 @@ jobs:
           source: |
             plan.tfplan
             plan.exitcode
-          destination: s3://${{ secrets.S3_TF_PLAN_BUCKET }}/pr-${{ github.event.pull_request.number }}/
+          destination: s3://${{ secrets.S3_TF_PLAN_BUCKET }}/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/
 
       - name: Upload storage root plan and exitcode to S3
         if: steps.storage-plan.outputs.planned == 'true'
@@ -197,9 +202,10 @@ jobs:
           source: |
             storage/plan.tfplan
             storage/plan.exitcode
-          destination: s3://${{ secrets.S3_TF_PLAN_BUCKET }}/pr-${{ github.event.pull_request.number }}/storage/
+          destination: s3://${{ secrets.S3_TF_PLAN_BUCKET }}/pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}/storage/
 
       - name: Upload plan log artifact
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: planlog
@@ -254,4 +260,4 @@ jobs:
 
             </details>
 
-            *Pusher: @${{ github.actor }}, Action: `${{ github.event_name }}`*
+            *Commit: `${{ github.event.pull_request.head.sha }}`, Pusher: @${{ github.actor }}, Action: `${{ github.event_name }}`*

@@ -7,8 +7,9 @@ overview is `../CLAUDE.md`.
 ## What runs live
 
 - **Merging a PR into `main` is an apply** (`apply.yml`, `pull_request: closed`; not `pull_request_target`,
-  which GitHub blocks on public repos by default since 2026-12-02). It applies the plan saved by the PR's
-  `validate-and-plan.yml` run, which includes *all* drift, not just the diff.
+  which GitHub blocks on public repos by default since 2026-12-02). It applies the plan that
+  `validate-and-plan.yml` saved for the PR's head commit (S3 `pr-<n>/<head sha>/`) and no other. That plan includes
+  *all* drift, not just the diff. The plan comment names its commit: before merging, check that it is the PR's head.
   A merged PR that changes only Markdown files (`*.md`, any folder) and `docs/` applies nothing: `check-conditions`
   reads the PR's file list (old paths of renames too) and stops as for a skip marker, unless the drain or destroy
   box is ticked. Its plan still runs, so required checks report. An unreadable or over-3000 file list applies.
@@ -21,13 +22,19 @@ overview is `../CLAUDE.md`.
 - A PR closed unmerged runs its own branch's copy of `apply.yml`, so a PR that edits `apply.yml` runs that
   edit when it is closed. `validate-and-plan.yml` already gives a branch the same trust on every push.
 - Outside destroy mode only a manual dispatch makes a fresh plan; every other event needs the saved plan.
+  A head commit whose plan job failed or never ran has no saved plan: its merge fails before the lock.
 - A merged fork PR gets no secrets: it fails at the plan download (destroy mode: at `terraform init`, with the
   lock held).
-- `cleanup` deletes `pr-<n>/` for every closed PR (merged, unmerged, skip marker, docs-only, destroy mode). It keeps the
-  plan when `check-conditions` or the apply failed or was cancelled, so a re-run of the failed job can use it.
-  Re-run only if no apply has changed the state since the plan was saved. A stale plan fails after the lock
-  moved to `applying`, and the lock stays held.
-  In that case open a new PR and delete the old prefix by hand.
+- `cleanup` deletes `pr-<n>/`, with every head commit's plan under it, for every closed PR (merged, unmerged, skip
+  marker, docs-only, destroy mode). It keeps the plans when `check-conditions` or the apply failed or was cancelled, so
+  a re-run of the failed job can use them.
+- A stale saved plan is refused before the lock. The step `Refuse a stale saved plan` (`scripts/apply_preflight.py`)
+  compares the lineage and serial inside each saved plan that changes something, in both roots, with
+  `terraform state pull`. It also refuses when it cannot compare them, and when both roots' plans change something
+  (D25). Nothing has changed then and no lock was taken. A plan that could not be compared (an S3 or init error):
+  re-run the failed job. A stale plan: open a new PR and delete the old prefix by hand; the new PR must change a
+  file outside `*.md` and `docs/`, or its merge applies nothing. A no-change plan is not compared. The PR's plan
+  job runs the same compare on its fresh plans (`Self-test the stale plan check`).
 - After reopening a closed PR, wait until the `apply.yml` run of the close has finished, then push once more
   (or, if `main` has not moved, re-run the plan job) before merging: that run's `cleanup` deletes whatever
   plan `pr-<n>/` holds when it runs.
@@ -37,7 +44,8 @@ overview is `../CLAUDE.md`.
   plan, which can be older than the applies ahead of it, and GitHub does not promise the order, so before
   merging check that no `apply.yml` run is queued or in progress.
 - A saved plan is also stale when an apply wrote the state after the PR's last plan run, even if that apply
-  has finished by the time of the merge. Before merging, look at the `apply.yml` runs: if a merge or dispatch
+  has finished by the time of the merge. `apply.yml` refuses such a plan before the lock if it changes anything.
+  To avoid that red run, look at the `apply.yml` runs before merging: if a merge or dispatch
   run that applied something (a failed or cancelled one too; when unsure, count it) finished after that plan
   run started, wait until no `apply.yml` run is queued or in progress, then push to the PR branch (Update
   branch, or an empty commit) and read the new plan. A push plans the current `main`. A re-run of the plan
@@ -49,10 +57,11 @@ overview is `../CLAUDE.md`.
   `scripts/k3s_replace_guard.py`; the plan comment says so). Destroy mode never drains.
 - `workflow_dispatch` on `apply.yml` plans and applies that unreviewed plan (the adoption gate applies) and always
   dispatches Ansible. Packer's `packer-build-<run>` PRs replace every VM, so they drain first (D41).
-- **A PR may change one root**: the plan fails when both the k3s root and `storage/` plan changes. `storage/`
-  applies from its own saved plan (S3 `pr-<n>/storage/`) in normal mode only, after the k3s step, through
-  `maintenance_apply.py --chdir storage` under the same lock; never on dispatch or in destroy mode, and it never
-  dispatches Ansible. Without `storage/terraform.tfvars` its plan, apply and drift steps do nothing.
+- **A PR may change one root**: the plan fails when both the k3s root and `storage/` plan changes, and the apply
+  checks it again before the lock. `storage/` applies from its own saved plan (S3 `pr-<n>/<head sha>/storage/`) in
+  normal mode only, after the k3s step, through `maintenance_apply.py --chdir storage` under the same lock; never on
+  dispatch or in destroy mode, and it never dispatches Ansible. Without `storage/terraform.tfvars` its plan, apply
+  and drift steps do nothing.
 - Branch protection: required checks, 0 approvals, admin bypass. TODO(ben): verify intended policy
   (Packer-triggered base-VM applies auto-approved; template changes need PR approval); unenforced today.
 
@@ -110,7 +119,7 @@ next. Never commit `.terraform/`, `.terraform.lock.hcl` or `*.tfplan`.
   (`docs/superpowers/specs/2026-09-01-k3s-drain-rescheduling-design.md`). Ansible uncordons (#228).
   A normal-mode apply switches to drain when the plan replaces a k3s VM (D41: retained volumes are always
   staged on a worker, and a VM stop skips their unstage), so it needs the Kubernetes API.
-- `bpg/proxmox` is pinned to `0.125.2`, the same as `storage/`; a bump changes how the imported VMs are read,
+- `bpg/proxmox` is pinned to `0.127.0`, the same as `storage/`; a bump changes how the imported VMs are read,
   so re-run the cohort test and read the plan (Renovate groups it, no automerge). GPU VFs keep `pcie = false`
   (enabling it was reverted, #182).
 - A destroy (replace or destroy mode) is a guest shutdown, `stop_on_destroy = false` with

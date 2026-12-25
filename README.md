@@ -84,8 +84,9 @@ static addresses and the DNS server.
 **On a pull request**, `validate-and-plan.yml` runs three jobs side by side. Two are offline test suites:
 one runs the locked apply against fake tools, the other plans with the real pinned provider against
 synthetic state to prove which changes recreate which VMs. The third validates and plans against the live
-state, and a fourth job posts that plan as a sticky comment. The plan file holds prior state, so it goes
-to an S3 bucket under `pr-<n>/` instead of a workflow artifact that anyone could download.
+state, and a fourth job posts that plan as a sticky comment that names its commit. The plan file holds prior
+state, so it goes to an S3 bucket under `pr-<n>/<head sha>/` instead of a workflow artifact that anyone could
+download. Before the upload the plan job runs the apply's stale-plan check on its own fresh plans.
 
 **A merge is an apply.** `apply.yml` reads the mode from the checkboxes in the pull request body:
 
@@ -102,6 +103,11 @@ Drain mode cordons everything first because draining one node at a time made the
 the next node to be drained. A plan that replaces a k3s VM drains even with no box ticked, because a hard
 stop of the VM would cut the retained volumes staged on that worker; the plan comment says so before the merge.
 Destroy mode never drains.
+
+**Only the plan of the merged commit, and only a fresh one.** `apply.yml` downloads the plan that was saved for
+the pull request's head commit and no other. Before it takes the lock, `scripts/apply_preflight.py` compares each
+saved plan that changes something with the current state. It refuses a stale plan, a plan it cannot compare, and
+a pair of plans that change both roots. A refusal changes nothing and takes no lock.
 
 **The apply holds a lock.** The `apply` job runs `scripts/maintenance_apply.py` on the self-hosted runner
 with the runner's `/var/lib/homelab-maintenance` directory mounted. The lock helper comes from the
@@ -137,6 +143,7 @@ comes back clean it comments and closes the issue.
 | `outputs.tf` | IDs, names and addresses of the nodes |
 | `packer-manifest.json` | Written by packer's pull request; the `k3s` entry's `custom_data.vm_name` is read, by name |
 | `scripts/maintenance_apply.py` | The locked drain and apply that `apply.yml` runs |
+| `scripts/apply_preflight.py` | Refuses a stale saved plan before the lock |
 | `scripts/adoption_gate.py` | Refuses an adoption plan that changes more than provider-only settings |
 | `scripts/tests/` | The two offline suites that `validate-and-plan.yml` runs |
 | `.github/workflows/` | The five workflows below |

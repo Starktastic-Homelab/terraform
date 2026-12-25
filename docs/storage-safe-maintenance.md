@@ -104,8 +104,10 @@ Retained volumes are always staged on some worker, and stopping it without a dra
 storage root (`--chdir`) never drains, a delete-only change does not switch, and destroy mode never
 drains. If the Kubernetes API is down, `kubectl get nodes` fails before any Terraform mutation and the
 lock is kept, as for every failed drain. The PR plan comment prints the replaced VMs on a `NOTICE:` line.
-Before any drain of a saved plan, the lineage and serial of the state it was planned against must match
-`terraform state pull`; a stale plan is refused and the lock released, so re-run the PR plan.
+Before the lock, `apply.yml`'s step `Refuse a stale saved plan` (`scripts/apply_preflight.py`) checks each saved
+plan that changes something, in both roots: the lineage and serial of the state it was planned against must match
+`terraform state pull`. A stale plan, or one that cannot be compared, is refused with nothing changed and no lock
+taken. For a stale plan open a new PR.
 
 ### Coordinated control-plane replacement
 
