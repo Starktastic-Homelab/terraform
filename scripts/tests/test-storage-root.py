@@ -179,7 +179,11 @@ class StorageRoot(unittest.TestCase):
     def test_rebuild_plan_passes_the_disk_check(self):
         # The guard compares real provider values; the lift is the plan job's own file.
         self.lift()
-        rebuild = self.plan_against(self.state, '-var=generation=2')
+        # As on the real VM: the state holds '' where the plan says null. The plan text hides that difference.
+        live = copy.deepcopy(self.state)
+        for disk in self.vm(live)['disk']:
+            disk.update(file_id='', import_from='')
+        rebuild = self.plan_against(live, '-var=generation=2')
         self.assertEqual(sorted(actions(rebuild)[VM]), ['create', 'delete'])
         self.assertEqual(disk_refusal(rebuild), '')
         moved = [dict(DISKS[0], path_in_datastore='9990/vm-9990-disk-9.raw'), DISKS[1]]

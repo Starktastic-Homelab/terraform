@@ -29,7 +29,9 @@ def storage_deletes(plan):
 def disk_refusal(plan):
     """Why the plan is refused ('' when it is not): a data disk of the deleted VM is not in the new VM as it is now."""
     def disks(vm):
-        return {d['interface']: d for d in (vm or {}).get('disk') or [] if d['interface'] != ROOT_DISK}
+        # An unset string (file_id, import_from) is '' in the state and null in the plan: the same value.
+        return {d['interface']: {k: None if v == '' else v for k, v in d.items()}
+                for d in (vm or {}).get('disk') or [] if d['interface'] != ROOT_DISK}
 
     lost = set()
     for change in storage_deletes(plan):
