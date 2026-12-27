@@ -43,15 +43,13 @@ def cluster_refusal(kubectl, vms):
 
     kubectl(*args) returns parsed JSON; vms is Proxmox's cluster/resources?type=vm. A VM's name is its node's name.
     """
-    k3s = {row['name']: row.get('status') for row in vms
-           if 'k3s' in re.split('[;, ]', row.get('tags') or '') and row.get('template') != 1}
+    k3s = [row for row in vms if 'k3s' in re.split('[;, ]', row.get('tags') or '') and row.get('template') != 1]
     if not k3s:
         return 'Proxmox lists no k3s VM, so nothing proves that they are off'
-    running = {name for name, status in k3s.items() if status != 'stopped'}
+    running = {row['name'] for row in k3s if row.get('status') != 'stopped'}
     try:
         # Nodes first: once all are cordoned no new volume arrives, so the volume read after it stays true.
-        nodes = {n['metadata']['name']: n.get('spec', {}).get('unschedulable', False)
-                 for n in kubectl('get', 'nodes')['items']}
+        nodes = {n['metadata']['name']: n for n in kubectl('get', 'nodes')['items']}
         attachments = [a['spec'] for a in kubectl('get', 'volumeattachments')['items'] if a['spec']['attacher'] == DRIVER]
     except subprocess.CalledProcessError:
         nodes = {}
@@ -59,11 +57,16 @@ def cluster_refusal(kubectl, vms):
         # No answer does not mean no writer: workers write on without a control plane. Only powered-off VMs prove it.
         return ('the cluster does not answer and these k3s VMs are not stopped: ' + ', '.join(sorted(running))
                 if running else '')
-    schedulable = sorted(name for name, cordoned in nodes.items() if not cordoned)
+    schedulable = sorted(name for name, n in nodes.items() if not n.get('spec', {}).get('unschedulable', False))
     if schedulable:
         return 'nodes not cordoned: ' + ', '.join(schedulable)
     if running - set(nodes):
         return 'running k3s VMs that are not nodes: ' + ', '.join(sorted(running - set(nodes)))
+    # A hung node can be force-detached: no attachment is left, but it may still write over its iSCSI session.
+    ready = {name for name, n in nodes.items() for c in n.get('status', {}).get('conditions', [])
+             if c['type'] == 'Ready' and c['status'] == 'True'}
+    if running - ready:
+        return 'nodes of running k3s VMs that are not Ready: ' + ', '.join(sorted(running - ready))
     if attachments:
         return 'volumes still attached: ' + ', '.join(sorted(
             '%s on %s' % (a['source'].get('persistentVolumeName'), a['nodeName']) for a in attachments))

@@ -67,7 +67,8 @@ class WorkflowTests(unittest.TestCase):
         self.pve=get.start();self.addCleanup(get.stop)
 
     def drained(self):
-        for node in self.nodes:node['spec']={'unschedulable':True}
+        for node in self.nodes:
+            node['spec']={'unschedulable':True};node['status']={'conditions':[{'type':'Ready','status':'True'}]}
 
     def run_command(self,args,**kwargs):
         self.commands.append(args);self.calls.append((kwargs.get('cwd'),args))
@@ -420,6 +421,18 @@ class WorkflowTests(unittest.TestCase):
     def test_running_k3s_vm_that_is_no_node(self):
         self.storage_replace();self.drained();self.nodes.pop()
         self.run_storage('not nodes: held-worker')
+
+    def test_running_node_that_is_not_ready(self):
+        # A hung worker can be force-detached: no attachment is left, but it may still write over its session.
+        self.storage_replace();self.drained();worker=self.nodes[0]
+        for status in ({'conditions':[{'type':'Ready','status':'Unknown'}]},{'conditions':[{'type':'Ready','status':'False'}]},{}):
+            with self.subTest(status=status):worker['status']=status;self.run_storage('not Ready: worker$')
+        self.status(worker='stopped');self.run_storage()
+
+    def test_stopped_twin_does_not_hide_a_running_vm(self):
+        # Proxmox allows two VMs with one name (a restored copy).
+        self.storage_replace();self.fail='kubectl get nodes';self.status(master='stopped',held_worker='stopped')
+        self.vms.append({'vmid':950,'name':'worker','tags':'k3s','status':'stopped'});self.run_storage('not stopped: worker$')
 
     def test_silent_cluster_needs_stopped_vms(self):
         self.storage_replace();self.drained();nodes=self.nodes
