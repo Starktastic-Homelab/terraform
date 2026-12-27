@@ -33,7 +33,8 @@ overview is `../CLAUDE.md`.
   `terraform state pull`. It also refuses when it cannot compare them, and when both roots' plans change something
   (D25). Nothing has changed then and no lock was taken. A plan that could not be compared (an S3 or init error):
   re-run the failed job. A stale plan: open a new PR and delete the old prefix by hand; the new PR must change a
-  file outside `*.md` and `docs/`, or its merge applies nothing. A no-change plan is not compared. The PR's plan
+  file outside `*.md` and `docs/`, or its merge applies nothing, and after a stale storage rebuild it must change
+  `generation` again, or its plan is `REFUSED`. A no-change plan is not compared. The PR's plan
   job runs the same compare on its fresh plans (`Self-test the stale plan check`).
 - After reopening a closed PR, wait until the `apply.yml` run of the close has finished, then push once more
   (or, if `main` has not moved, re-run the plan job) before merging: that run's `cleanup` deletes whatever

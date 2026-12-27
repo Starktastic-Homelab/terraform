@@ -108,7 +108,8 @@ lock is kept, as for every failed drain. The PR plan comment prints the replaced
 Before the lock, `apply.yml`'s step `Refuse a stale saved plan` (`scripts/apply_preflight.py`) checks each saved
 plan that changes something, in both roots: the lineage and serial of the state it was planned against must match
 `terraform state pull`. A stale plan, or one that cannot be compared, is refused with nothing changed and no lock
-taken. For a stale plan open a new PR.
+taken. For a stale plan open a new PR; if the stale plan was a storage rebuild, that PR must change `generation` again
+("Merged, but not rebuilt" below).
 
 A plan that creates a control-plane VM (a create or a replace) and keeps a worker VM is refused: a new control
 plane is a new cluster, and nothing joins a kept worker to it (`new_master_keeps_workers` in
@@ -133,10 +134,21 @@ not have. While VM 101 exists, every other terraform PR that gets a plan and eve
 settled; the plan comment says `REFUSED: this plan would destroy the storage VM`. The same line comes when something
 else forces a replace, for example a provider update: then read the plan job's log. The ways out of an open rebuild:
 
-- the guard refused: act on its reason, then re-run the failed job (below);
-- the apply failed, or the VM is tainted or half-created: a new PR that changes `generation` again. It lifts by itself.
-  Setting the old number back also works, as long as the VM was never touched;
-- VM 101 is gone: any storage plan creates it, with no lift.
+- the guard refused for the drain or the cluster: act on its reason, then re-run the failed job (below);
+- the guard refused for a data disk, the plan was stale, or the clone check refused: a new PR that changes `generation`
+  again. Only that lifts; a PR that changes any other file is `REFUSED`;
+- the apply failed, or the VM is tainted or half-created: the lock stays held in `applying`, so read the log and release
+  it first (apps `docs/runbooks/storage-vm-rebuild.md`, "Undo"). Then a new PR that changes `generation` again;
+- the VM was never touched and the rebuild can wait: a new PR that sets the old number back;
+- VM 101 is gone from Proxmox and from the state: any storage plan creates it, with no lift. If it exists on Proxmox but
+  not in the state, stop: a new `generation` does not help, because the plan only creates and the VMID is taken.
+
+A packer build that changed the storage template's name is a trap: a new `generation` still plans with the old name from
+`main`'s manifest, and the packer PR is `REFUSED` while the rebuild is open. From reading only `(not rehearsed)`: set the
+old number back, merge the packer PR (it replaces the k3s VMs too), then open a new rebuild PR.
+
+Once a new PR has settled an open rebuild, never re-run the old failed job, and delete its `pr-<n>/` prefix in S3
+(Ben's OK).
 
 ### Storage VM delete guard
 
@@ -156,7 +168,7 @@ A refusal (`Refusing apply: storage guard: <reason>`) changes nothing and releas
 
 - Not drained: cordon and drain as in apps `docs/runbooks/storage-vm-rebuild.md`, then re-run the failed job. It uses the
   same saved plan (not rehearsed).
-- Data disks: the plan is wrong. Open a new PR. The PR's plan job runs this one check too: `REFUSED:` in the plan
+- Data disks: the plan is wrong. Open a new PR that fixes it and changes `generation` again. The PR's plan job runs this one check too: `REFUSED:` in the plan
   comment, a red check and no saved plan.
 - No cluster, a node that is not `Ready`, or volumes stuck on the workers behind a dead storage VM: shut the three k3s VMs
   down (`qm stop` for one that hangs on the dead storage), then re-run the failed job (not rehearsed). The PR must be
