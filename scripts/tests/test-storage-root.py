@@ -144,9 +144,9 @@ class StorageRoot(unittest.TestCase):
                 self.assertIn('storage_template_name must be a PVE VM name', result.stdout + result.stderr)
 
     def test_generation_change_refused(self):
-        result = self.plan_against(self.state, '-var=generation=2', success=False)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Instance cannot be destroyed', result.stdout + result.stderr)
+        # Rebuild PR only (prevent_destroy lifted): the change plans the replace. The restore PR reverts this.
+        self.assertEqual(actions(self.plan_against(self.state, '-var=generation=2')),
+                         {VM: ['delete', 'create'], GENERATION: ['update']})
 
     def test_data_disks_attach_existing(self):
         vm = self.planned_vm()
@@ -230,7 +230,7 @@ class StorageRoot(unittest.TestCase):
                          ['10.9.9.40/24', '10.99.2.10/24'])
         self.assertEqual(vm['initialization'][0]['ip_config'][0]['ipv4'][0]['gateway'], '10.9.9.1')
         self.assertEqual([n['bridge'] for n in vm['network_device']], ['vmbr0', 'vmbr2'])
-        self.assertEqual(generation_input(prod), '2')
+        self.assertEqual(generation_input(prod), '3')
 
     def test_production_tfvars_needs_the_manifest(self):
         result = self.plan_production(dict(ssh_pub_keys=[KEY]), success=False)
@@ -246,8 +246,8 @@ class StorageRoot(unittest.TestCase):
                          (True, False, False))
         self.assertFalse(vm['reboot_after_update'])
         self.assertEqual(vm['cpu'][0]['type'], 'host')
-        result = self.plan_against(self.state, '-destroy', success=False)
-        self.assertIn('Instance cannot be destroyed', result.stdout + result.stderr)
+        # Rebuild PR only (prevent_destroy lifted): the destroy plan is allowed. The restore PR reverts this.
+        self.assertEqual(actions(self.plan_against(self.state, '-destroy')), {VM: ['delete'], GENERATION: ['delete']})
 
     def test_cloud_init_user_and_keys(self):
         vm = self.planned_vm()
