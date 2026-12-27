@@ -63,7 +63,9 @@ overview is `../CLAUDE.md`.
 - **A PR may change one root**: the plan fails when both the k3s root and `storage/` plan changes, and the apply
   checks it again before the lock. `storage/` applies from its own saved plan (S3 `pr-<n>/<head sha>/storage/`) in
   normal mode only, after the k3s step, through `maintenance_apply.py --chdir storage` under the same lock; never on
-  dispatch or in destroy mode, and it never dispatches Ansible. Without `storage/terraform.tfvars` its plan, apply
+  dispatch or in destroy mode, and it never dispatches Ansible. A plan that deletes the storage VM is refused, and the
+  lock released, unless its data disks stay and the cluster is drained (`docs/storage-safe-maintenance.md`, "Storage VM
+  delete guard"). Without `storage/terraform.tfvars` its plan, apply
   and drift steps do nothing.
 - Branch protection on `main`: required checks `Terraform validate and plan`, `Format Terraform, YAML and JSON
   files`, `maintenance-tests`, `Offline cluster rebuild policy` and `Apply gate`; branch up to date; linear history;
@@ -166,7 +168,9 @@ Changing a contract means changing both sides together; see `../CLAUDE.md`.
   `PM_*` secrets and `TF_VAR_SSH_PUB_KEY` by `scripts/bpg_env.sh`.
 - Storage template ← packer: the `storage` entry of `packer-manifest.json` (`scripts/storage_template_env.sh`); the
   clone check refuses when the template at that VMID is missing, has another name or another root disk.
-- `KUBECONFIG_RAW` ← ansible (org secret; used by drain mode).
+- `KUBECONFIG_RAW` ← ansible (org secret; used by drain mode and the storage VM delete guard).
+- CSI driver name ← apps `infrastructure/system/democratic-csi/manifests/values.yaml` (`csiDriver.name`): read by
+  `scripts/storage_delete_guard.py`, which also needs the tag `k3s` and VM name = node name (`main.tf`).
 
 ## Git
 

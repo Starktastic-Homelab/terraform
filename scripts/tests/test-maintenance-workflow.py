@@ -57,6 +57,18 @@ class WorkflowTests(unittest.TestCase):
         # No test reaches PVE: every clone check passes unless a test says otherwise.
         clone=patch('maintenance_apply.check_clone_source.main',return_value=0)
         self.clone=clone.start();self.addCleanup(clone.stop)
+        # The cluster and the Proxmox VM list the storage delete guard reads: running, two of three nodes schedulable.
+        self.nodes=[{'metadata':{'name':'worker','labels':{}}},
+                    {'metadata':{'name':'master','labels':{'node-role.kubernetes.io/control-plane':'true'}}},
+                    {'metadata':{'name':'held-worker','labels':{}},'spec':{'unschedulable':True}}]
+        self.attachments=[]
+        self.vms=[{'vmid':200+i,'name':n,'tags':'k3s;x','status':'running'} for i,n in enumerate(['master','worker','held-worker'])]
+        get=patch('maintenance_apply.check_clone_source.get',side_effect=lambda path:self.vms)
+        self.pve=get.start();self.addCleanup(get.stop)
+
+    def drained(self):
+        for node in self.nodes:
+            node['spec']={'unschedulable':True};node['status']={'conditions':[{'type':'Ready','status':'True'}]}
 
     def run_command(self,args,**kwargs):
         self.commands.append(args);self.calls.append((kwargs.get('cwd'),args))
@@ -64,10 +76,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue((self.lock/'operation.json').exists())
         if self.fail and self.fail in ' '.join(args):raise subprocess.CalledProcessError(1,args)
         if args[:3]==['terraform','show','-json']:return subprocess.CompletedProcess(args,0,stdout=json.dumps(self.plan))
-        stdout=json.dumps({'items':[{'metadata':{'name':'worker','labels':{}}},
-                                   {'metadata':{'name':'master','labels':{'node-role.kubernetes.io/control-plane':'true'}}},
-                                   {'metadata':{'name':'held-worker','labels':{}},'spec':{'unschedulable':True}}]})
-        return subprocess.CompletedProcess(args,0,stdout=stdout)
+        items=self.attachments if args[:3]==['kubectl','get','volumeattachments'] else self.nodes
+        return subprocess.CompletedProcess(args,0,stdout=json.dumps({'items':items}))
 
     def test_every_mode_acquires_before_mutation_and_releases_on_success(self):
         for mode in ['normal','drain','destroy']:
@@ -172,10 +182,10 @@ class WorkflowTests(unittest.TestCase):
 
     def test_chdir_never_drains(self):
         # A storage-shaped plan (its clone inputs present), so only the drain switch is under test.
-        self.storage_plan();self.plan=self.storage_vm(['create'])
+        self.storage_plan();self.drained();self.plan=self.storage_vm(['create'])
         self.plan['resource_changes']=[vm(K3S_WORKER,['delete','create'],disk=[{'interface':'virtio0','datastore_id':'local-zfs','size':4}])]
         with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):execute('normal',True,self.lock,workdir='storage')
-        self.assertFalse(any(cmd[0]=='kubectl' for cmd in self.commands))
+        self.assertFalse(any(cmd[:2] in (['kubectl','cordon'],['kubectl','drain']) for cmd in self.commands))
         self.assertIn(('storage',['terraform','apply','plan.tfplan']),self.calls)
 
     def test_k3s_replace_with_api_down_keeps_the_lock(self):
@@ -230,7 +240,7 @@ class WorkflowTests(unittest.TestCase):
                 'variables':{'storage_template_vmid':{'value':902},'storage_template_name':{'value':'packer-storage-13.7.0-1'}}}
 
     def test_clone_check_runs_only_for_a_create(self):
-        self.storage_plan()
+        self.storage_plan();self.drained()
         for actions,called in [(['delete','create'],True),(['create'],True),(['update'],False),(['no-op'],False)]:
             self.plan=self.storage_vm(actions)
             with self.subTest(actions=actions),patch('maintenance_apply.subprocess.run',side_effect=self.run_command),\
@@ -361,6 +371,109 @@ class WorkflowTests(unittest.TestCase):
         self.storage_plan();self.plan=self.storage_vm(['create'])
         with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):execute('normal',True,self.lock,workdir='storage')
         self.clone.assert_called_once_with(902,('local-zfs',4),name='packer-storage-13.7.0-1')
+
+    def storage_replace(self,actions=('delete','create')):
+        disk=lambda i,**k:{'interface':i,'datastore_id':'k3s-block','path_in_datastore':'9990/'+i,'size':64,**k}
+        self.storage_plan();self.plan=self.storage_vm(list(actions));change=self.plan['resource_changes'][0]['change']
+        root={'interface':'virtio0','datastore_id':'local-zfs','size':4}
+        change['before']={'disk':[disk('virtio1'),disk('virtio2'),{**root,'path_in_datastore':'vm-250-disk-0'}]}
+        change['after']={'disk':[disk('virtio1'),disk('virtio2'),root]} if 'delete' not in actions or 'create' in actions else None
+        return change
+
+    def run_storage(self,refusal=None):
+        self.commands=[]
+        with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):
+            if refusal is None:execute('normal',True,self.lock,workdir='storage')
+            else:
+                with self.assertRaisesRegex(SystemExit,'Refusing apply: storage guard: .*'+refusal) as caught:
+                    execute('normal',True,self.lock,workdir='storage')
+        self.assertEqual(['terraform','apply','plan.tfplan'] in self.commands,refusal is None)
+        self.assertFalse((self.lock/'operation.json').exists())
+        return None if refusal is None else str(caught.exception)
+
+    def attachment(self,attacher='org.democratic-csi.node-manual'):
+        # attached=False: an attachment on its way in or out counts too.
+        return {'spec':{'attacher':attacher,'nodeName':'worker','source':{'persistentVolumeName':'sonarr'}},'status':{'attached':False}}
+
+    def status(self,**states):
+        for row in self.vms:
+            if row['name'].replace('-','_') in states:row['status']=states[row['name'].replace('-','_')]
+
+    def test_storage_delete_on_a_drained_cluster_applies(self):
+        self.storage_replace();self.drained()
+        for self.attachments in ([],[self.attachment('csi.example.com')]):
+            with self.subTest(attachments=self.attachments):
+                self.run_storage()
+                # Nodes first: once every node is cordoned no new volume arrives, so the volume read stays true.
+                self.assertEqual([c for c in self.commands if c[0]=='kubectl'],
+                                 [['kubectl','get',kind,'-o','json','--request-timeout=30s'] for kind in ('nodes','volumeattachments')])
+
+    def test_storage_delete_refused_then_drained_applies(self):
+        # The way out of a refusal: drain, then re-run the failed job with the same saved plan.
+        self.storage_replace();self.run_storage('nodes not cordoned: .*worker')
+        self.drained();self.run_storage()
+
+    def test_storage_delete_with_an_attached_volume(self):
+        self.storage_replace();self.drained();self.attachments=[self.attachment()]
+        self.run_storage('sonarr on worker')
+        self.status(worker='stopped');self.run_storage('sonarr on worker')
+
+    def test_running_k3s_vm_that_is_no_node(self):
+        self.storage_replace();self.drained();self.nodes.pop()
+        self.run_storage('not nodes: held-worker')
+
+    def test_running_node_that_is_not_ready(self):
+        # A hung worker can be force-detached: no attachment is left, but it may still write over its session.
+        self.storage_replace();self.drained();worker=self.nodes[0]
+        for status in ({'conditions':[{'type':'Ready','status':'Unknown'}]},{'conditions':[{'type':'Ready','status':'False'}]},{}):
+            with self.subTest(status=status):worker['status']=status;self.run_storage('not Ready: worker$')
+        self.status(worker='stopped');self.run_storage()
+
+    def test_stopped_twin_does_not_hide_a_running_vm(self):
+        # Proxmox allows two VMs with one name (a restored copy).
+        self.storage_replace();self.fail='kubectl get nodes';self.status(master='stopped',held_worker='stopped')
+        self.vms.append({'vmid':950,'name':'worker','tags':'k3s','status':'stopped'});self.run_storage('not stopped: worker$')
+
+    def test_silent_cluster_needs_stopped_vms(self):
+        self.storage_replace();self.drained();nodes=self.nodes
+        for fail,found in [('kubectl get nodes',nodes),('kubectl get volumeattachments',nodes),(None,[])]:
+            with self.subTest(fail=fail):
+                self.fail,self.nodes=fail,found
+                self.status(master='running',worker='running',held_worker='running');self.run_storage('does not answer.*master')
+                self.status(master='stopped',worker='stopped',held_worker='stopped');self.run_storage()
+
+    def test_silent_cluster_status_unknown_or_absent(self):
+        self.storage_replace();self.fail='kubectl get nodes'
+        self.status(master='stopped',worker='unknown',held_worker='stopped');self.run_storage('not stopped: worker$')
+        del next(r for r in self.vms if r['name']=='worker')['status'];self.run_storage('not stopped: worker$')
+
+    def test_no_k3s_vm_listed_refuses(self):
+        self.storage_replace();self.drained()
+        self.vms=[{'vmid':300,'name':'lab','tags':'k3s-lab','status':'stopped'},{'vmid':101,'name':'s','status':'running'},
+                  {'vmid':901,'name':'t','tags':'k3s','status':'stopped','template':1}]
+        for self.fail in (None,'kubectl get nodes'):
+            with self.subTest(fail=self.fail):self.run_storage('no k3s VM')
+
+    def test_storage_guard_error_releases_the_lock(self):
+        self.storage_replace();self.drained();self.pve.side_effect=urllib.error.URLError('secret-detail')
+        self.assertNotIn('secret-detail',self.run_storage('URLError'))
+
+    def test_storage_data_disks_must_stay(self):
+        for name,edit in [('missing',lambda d:d.pop(0)),('other path',lambda d:d[0].update(path_in_datastore='9990/other')),
+                          ('other size',lambda d:d[0].update(size=65))]:
+            with self.subTest(name):
+                edit(self.storage_replace()['after']['disk']);self.drained();self.run_storage('data disk virtio1 ')
+                self.assertFalse(any(c[0]=='kubectl' for c in self.commands))
+
+    def test_plain_storage_delete_is_refused(self):
+        self.storage_replace(['delete']);self.drained();self.run_storage('virtio1')
+
+    def test_half_created_storage_vm_can_be_replaced(self):
+        change=self.storage_replace();change['before']['disk']=change['before']['disk'][-1:];self.drained();self.run_storage()
+
+    def test_storage_plan_without_a_delete_asks_no_cluster(self):
+        self.storage_replace(['update']);self.run_storage()
+        self.assertFalse(any(c[0]=='kubectl' for c in self.commands));self.pve.assert_not_called()
 
     def test_adoption_violation_refuses_and_releases_lock(self):
         # The half-built-VM retry: an import whose disk differs from the config (C1).

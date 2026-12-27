@@ -132,8 +132,11 @@ class PlanWorkflow(unittest.TestCase):
         self.job = workflow('validate-and-plan.yml')['jobs']['validate-and-plan']
         self.plan = step(self.job, 'id', 'storage-plan')
 
-    def run_plan(self, k3s_exit, storage_exit, tfvars=True, **manifest):
+    def run_plan(self, k3s_exit, storage_exit, tfvars=True, guard_exit=0, **manifest):
         box = Sandbox(self, plan_exit=storage_exit, tfvars=tfvars, **manifest)
+        box.fake('python3', 'if [ "$1" = -c ]; then exec %s "$@"; fi\necho "$*" >> "$CALLS"\n'
+                 'if [ "$1" = scripts/storage_delete_guard.py ]; then echo guard line; exit %d; fi\n'
+                 % (sys.executable, guard_exit))
         (box.dir / 'plan.exitcode').write_text('%d\n' % k3s_exit)
         (box.dir / 'plan.log').write_text('k3s plan\n')
         return box, box.run(self.plan['run'], workflow_env(self.job, self.plan))
@@ -178,6 +181,33 @@ class PlanWorkflow(unittest.TestCase):
         self.assertLess(index(self.job, 'id', 'storage-plan'), self.job['steps'].index(storage))
         box, run = self.run_plan(0, 1)
         self.assertNotEqual(run.returncode, 0)
+
+    def test_storage_plan_runs_the_disk_check(self):
+        box, run = self.run_plan(0, 2)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn('scripts/storage_delete_guard.py', box.read('calls').splitlines())
+        self.assertIn('guard line', box.read('plan.log'))
+        self.assertFalse((box.dir / 'storage/plan.json').exists())
+        box, run = self.run_plan(0, 2, guard_exit=1)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('guard line', base64.b64decode(box.read('plan.log.b64')).decode())  # the PR comment shows why
+        self.assertFalse((box.dir / 'storage/plan.json').exists())
+        box, _ = self.run_plan(0, 0)
+        self.assertNotIn('scripts/storage_delete_guard.py', box.read('calls').splitlines())
+        self.assertIn('storage/plan.json', step(self.job, 'name', 'Remove saved plan from the runner workspace')['run'])
+
+    def test_disk_check_command(self):
+        disk = {'interface': 'virtio1', 'size': 64}
+
+        def guard(actions, after):
+            plan = {'resource_changes': [{'type': 'proxmox_virtual_environment_vm', 'address': 'x', 'change': {
+                'actions': actions, 'before': {'disk': [disk]}, 'after': after}}]}
+            done = subprocess.run([sys.executable, str(ROOT / 'scripts/storage_delete_guard.py')],
+                                  input=json.dumps(plan), text=True, capture_output=True)
+            return done.returncode, (done.stdout.split() or [''])[0]
+        self.assertEqual(guard(['update'], {'disk': [disk]}), (0, 'No'))
+        self.assertEqual(guard(['delete', 'create'], {'disk': [disk]}), (0, 'NOTICE:'))
+        self.assertEqual(guard(['delete'], None), (1, 'REFUSED:'))
 
     def test_stale_storage_plan_removed_when_not_planned(self):
         # A plan uploaded by an earlier push must not survive a push that no longer plans storage: apply would use it.

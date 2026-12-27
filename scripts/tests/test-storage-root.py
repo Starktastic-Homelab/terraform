@@ -18,6 +18,8 @@ import unittest
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from storage_delete_guard import disk_refusal  # noqa: E402
 from tf_offline import ENV, TERRAFORM, prepare  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -147,6 +149,19 @@ class StorageRoot(unittest.TestCase):
         result = self.plan_against(self.state, '-var=generation=2', success=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Instance cannot be destroyed', result.stdout + result.stderr)
+
+    def test_rebuild_plan_passes_the_disk_check(self):
+        # The guard compares real provider values; prevent_destroy is lifted in the temporary copy only.
+        main = self.root / 'main.tf'
+        text = main.read_text()
+        self.addCleanup(main.write_text, text)
+        main.write_text(text.replace('prevent_destroy = true', 'prevent_destroy = false'))
+        rebuild = self.plan_against(self.state, '-var=generation=2')
+        self.assertEqual(sorted(actions(rebuild)[VM]), ['create', 'delete'])
+        self.assertEqual(disk_refusal(rebuild), '')
+        moved = [dict(DISKS[0], path_in_datastore='9990/vm-9990-disk-9.raw'), DISKS[1]]
+        self.assertIn('virtio1', disk_refusal(self.plan_against(
+            self.state, '-var=generation=2', '-var=data_disks=' + json.dumps(moved))))
 
     def test_data_disks_attach_existing(self):
         vm = self.planned_vm()

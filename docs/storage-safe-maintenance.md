@@ -102,7 +102,7 @@ Right after the adoption gate, the new-control-plane check (below) and the clone
 dispatch alike; the lock keeps its `terraform-normal` name and `drained_nodes` is sent as in drain mode.
 Retained volumes are always staged on some worker, and stopping it without a drain would skip their unstage: the
 destroy is a guest shutdown that Proxmox forces after 240 s. The drain fails closed before any mutation. The
-storage root (`--chdir`) never drains, a delete-only change does not switch, and destroy mode never
+storage root (`--chdir`) never drains (its deletes pass the guard below), a delete-only change does not switch, and destroy mode never
 drains. If the Kubernetes API is down, `kubectl get nodes` fails before any Terraform mutation and the
 lock is kept, as for every failed drain. The PR plan comment prints the replaced VMs on a `NOTICE:` line.
 Before the lock, `apply.yml`'s step `Refuse a stale saved plan` (`scripts/apply_preflight.py`) checks each saved
@@ -116,6 +116,36 @@ plane is a new cluster, and nothing joins a kept worker to it (`new_master_keeps
 the check. `maintenance_apply.py` refuses again, PR merge and dispatch alike, after the adoption gate and before
 the clone check and any drain, and releases the lock: nothing has changed. The way out is a PR that bumps
 `rebuild_nonce` in `terraform.tfvars`, which replaces all three VMs. Destroy mode and the storage root are not checked.
+
+### Storage VM delete guard
+
+The storage VM's destroy is a hard stop, so nothing may write to it by then. When a storage plan deletes it (a replace
+or a plain delete), `maintenance_apply.py --chdir storage` asks `scripts/storage_delete_guard.py` after the clone check,
+right before the apply. The delete goes on only if:
+
+1. the plan keeps every data disk (every `disk` but `virtio0`) exactly as it is, so a plain delete is always refused;
+2. every node is cordoned, and every running VM with the tag `k3s` is one of those nodes and `Ready` (a hung worker can
+   lose its attachments and still write);
+3. no VolumeAttachment of `org.democratic-csi.node-manual` exists, whatever its status.
+
+If `kubectl` fails or lists no node, the delete goes on only if Proxmox shows every `k3s` VM as `stopped`: workers write
+on without a control plane, so no answer proves nothing. There is no override. An error in the guard is a refusal.
+
+A refusal (`Refusing apply: storage guard: <reason>`) changes nothing and releases the lock. The way on:
+
+- Not drained: cordon and drain as in apps `docs/runbooks/storage-vm-rebuild.md`, then re-run the failed job. It uses the
+  same saved plan (not rehearsed).
+- Data disks: the plan is wrong. Open a new PR. The PR's plan job runs this one check too: `REFUSED:` in the plan
+  comment, a red check and no saved plan.
+- No cluster, a node that is not `Ready`, or volumes stuck on the workers behind a dead storage VM: shut the three k3s VMs
+  down (`qm stop` for one that hangs on the dead storage), then re-run the failed job (not rehearsed). The PR must be
+  planned and green while those VMs still run on Proxmox, and nothing is pushed after they are off: with them off, the
+  k3s root plans to start them, and a PR that changes both roots is refused (D25). For a new plan start them first.
+- `Proxmox lists no k3s VM`: they were destroyed, or the token cannot read them. Recreate the k3s VMs or fix the token
+  first.
+
+Limits: it does not count iSCSI sessions on the storage VM (the runbook's drain gate does), it does not check a plan that
+only updates the VM, and Proxmox's status can lag by some seconds, so start no k3s VM during the apply.
 
 ### Coordinated control-plane replacement
 
