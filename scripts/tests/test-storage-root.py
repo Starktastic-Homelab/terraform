@@ -24,6 +24,7 @@ from tf_offline import ENV, TERRAFORM, prepare  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 STORAGE = ROOT / 'storage'
+LIFT = ROOT / 'scripts/storage-lift.tf'  # what the PR plan job copies into storage/ for one plan
 VM = 'proxmox_virtual_environment_vm.storage'
 GENERATION = 'terraform_data.generation'
 PROVIDER = 'provider["registry.terraform.io/bpg/proxmox"]'
@@ -39,6 +40,17 @@ FIXTURE = dict(storage_template_vmid=902, vm_id=250, name='offline-storage',
 # Source references to the storage root, not every mention of it (comments may name storage/).
 STORAGE_REFERENCE = re.compile(r'^\s*(source|path|config)\s*=\s*"[^"]*storage|data\s+"terraform_remote_state"', re.M)
 POOL_ID = re.compile(r'^\s*pool_id\s*=|variable\s+"pool_id"', re.M)
+
+# The storage root's lifecycle on a stand-in, so a real apply needs no provider and no Proxmox.
+CORE = '''variable "generation" { type = string }
+resource "terraform_data" "generation" { input = var.generation }
+resource "terraform_data" "storage" {
+  lifecycle {
+    prevent_destroy      = true
+    replace_triggered_by = [terraform_data.generation]
+  }
+}
+'''
 
 
 def run(root, *args, success=True, env=None):
@@ -150,12 +162,23 @@ class StorageRoot(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Instance cannot be destroyed', result.stdout + result.stderr)
 
+    def lift(self):
+        override = self.root / 'lift_override.tf'
+        shutil.copy(LIFT, override)
+        self.addCleanup(override.unlink)
+
+    def test_lift_alone_changes_nothing(self):
+        self.lift()
+        self.assertEqual(actions(self.plan_against(self.state)), {VM: ['no-op'], GENERATION: ['no-op']})
+
+    def test_main_never_lifts(self):
+        # A lift belongs to one plan: the plan job adds it. Committed, it would leave the storage VM unprotected on main.
+        self.assertEqual(re.findall(r'(?m)^\s*prevent_destroy\s*=\s*(\S+)', (STORAGE / 'main.tf').read_text()), ['true'])
+        self.assertEqual([p.name for p in STORAGE.iterdir() if 'override.tf' in p.name or p.name.endswith('.tf.json')], [])
+
     def test_rebuild_plan_passes_the_disk_check(self):
-        # The guard compares real provider values; prevent_destroy is lifted in the temporary copy only.
-        main = self.root / 'main.tf'
-        text = main.read_text()
-        self.addCleanup(main.write_text, text)
-        main.write_text(text.replace('prevent_destroy = true', 'prevent_destroy = false'))
+        # The guard compares real provider values; the lift is the plan job's own file.
+        self.lift()
         rebuild = self.plan_against(self.state, '-var=generation=2')
         self.assertEqual(sorted(actions(rebuild)[VM]), ['create', 'delete'])
         self.assertEqual(disk_refusal(rebuild), '')
@@ -245,7 +268,8 @@ class StorageRoot(unittest.TestCase):
                          ['10.9.9.40/24', '10.99.2.10/24'])
         self.assertEqual(vm['initialization'][0]['ip_config'][0]['ipv4'][0]['gateway'], '10.9.9.1')
         self.assertEqual([n['bridge'] for n in vm['network_device']], ['vmbr0', 'vmbr2'])
-        self.assertEqual(generation_input(prod), '3')
+        # Any number: a rebuild PR changes it in terraform.tfvars and nothing else.
+        self.assertRegex(generation_input(prod), r'^\d+$')
 
     def test_production_tfvars_needs_the_manifest(self):
         result = self.plan_production(dict(ssh_pub_keys=[KEY]), success=False)
@@ -321,6 +345,23 @@ class SourceGreps(unittest.TestCase):
         for text in ('  pool_id = "lab"\n', 'variable "pool_id" {\n}\n'):
             self.assertRegex(text, POOL_ID)
         self.assertNotRegex('# No pool_id: never in the CSI pool.\n', POOL_ID)
+
+
+class LiftInSavedPlan(unittest.TestCase):
+    def test_saved_plan_applies_after_the_lift_is_gone(self):
+        # apply.yml has no override file: the saved plan alone must carry the lift. A real apply, on local state only.
+        with tempfile.TemporaryDirectory(prefix='terraform-lift-') as tmp:
+            root = Path(tmp)
+            (root / 'main.tf').write_text(CORE)
+            run(root, 'init', '-input=false')
+            run(root, 'apply', '-auto-approve', '-var=generation=1')
+            refused = run(root, 'plan', '-no-color', '-var=generation=2', success=False)
+            self.assertIn('Instance cannot be destroyed', refused.stdout + refused.stderr)
+            override = root / 'lift_override.tf'
+            override.write_text(LIFT.read_text().replace('proxmox_virtual_environment_vm', 'terraform_data'))
+            run(root, 'plan', '-out=saved', '-var=generation=2')
+            override.unlink()
+            self.assertIn('1 added, 1 changed, 1 destroyed', run(root, 'apply', '-no-color', 'saved').stdout)
 
 
 if __name__ == '__main__':

@@ -33,7 +33,8 @@ overview is `../CLAUDE.md`.
   `terraform state pull`. It also refuses when it cannot compare them, and when both roots' plans change something
   (D25). Nothing has changed then and no lock was taken. A plan that could not be compared (an S3 or init error):
   re-run the failed job. A stale plan: open a new PR and delete the old prefix by hand; the new PR must change a
-  file outside `*.md` and `docs/`, or its merge applies nothing. A no-change plan is not compared. The PR's plan
+  file outside `*.md` and `docs/`, or its merge applies nothing, and after a stale storage rebuild it must change
+  `generation` again, or its plan is `REFUSED`. A no-change plan is not compared. The PR's plan
   job runs the same compare on its fresh plans (`Self-test the stale plan check`).
 - After reopening a closed PR, wait until the `apply.yml` run of the close has finished, then push once more
   (or, if `main` has not moved, re-run the plan job) before merging: that run's `cleanup` deletes whatever
@@ -63,7 +64,9 @@ overview is `../CLAUDE.md`.
 - **A PR may change one root**: the plan fails when both the k3s root and `storage/` plan changes, and the apply
   checks it again before the lock. `storage/` applies from its own saved plan (S3 `pr-<n>/<head sha>/storage/`) in
   normal mode only, after the k3s step, through `maintenance_apply.py --chdir storage` under the same lock; never on
-  dispatch or in destroy mode, and it never dispatches Ansible. A plan that deletes the storage VM is refused, and the
+  dispatch or in destroy mode, and it never dispatches Ansible. A PR that changes `generation` in
+  `storage/terraform.tfvars` asks for a rebuild: its plan job lifts `prevent_destroy` for that one plan, so never edit
+  `prevent_destroy` by hand (`docs/storage-safe-maintenance.md`). A plan that deletes the storage VM is refused, and the
   lock released, unless its data disks stay and the cluster is drained (`docs/storage-safe-maintenance.md`, "Storage VM
   delete guard"). Without `storage/terraform.tfvars` its plan, apply
   and drift steps do nothing.

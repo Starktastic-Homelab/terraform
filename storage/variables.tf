@@ -112,5 +112,5 @@ variable "tags" {
 
 variable "generation" {
   type        = string
-  description = "Changing this asks for a rebuild; prevent_destroy refuses it until a rebuild PR lifts it"
+  description = "Changing this asks for a rebuild: the plan job lifts prevent_destroy for that PR's plan only"
 }
