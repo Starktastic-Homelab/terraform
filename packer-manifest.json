@@ -3,31 +3,31 @@
     {
       "name": "k3s",
       "builder_type": "proxmox-clone",
-      "build_time": 1796862222,
+      "build_time": 1798375296,
       "files": null,
       "artifact_id": "901",
-      "packer_run_uuid": "1525a653-3815-278d-6fa8-92049dfec319",
+      "packer_run_uuid": "ac23d6b7-3881-ad55-dfa2-16eb791f8120",
       "custom_data": {
-        "git_tag": "v13.8.0.20261210001656",
+        "git_tag": "v13.8.0.20261227123438",
         "i915_sriov_kernel_series": "6.12",
         "i915_sriov_version": "2025.12.10.2",
         "role": "k3s",
-        "vm_name": "packer-k3s-debian-13.8.0-20261210001656"
+        "vm_name": "packer-k3s-debian-13.8.0-20261227123438"
       }
     },
     {
       "name": "storage",
       "builder_type": "proxmox-clone",
-      "build_time": 1796861733,
+      "build_time": 1798374861,
       "files": null,
       "artifact_id": "902",
-      "packer_run_uuid": "290a2a2b-5c2f-6f1e-73c7-9f69f9364893",
+      "packer_run_uuid": "27653e6a-6891-d6ba-d53b-04e591e9880b",
       "custom_data": {
-        "git_tag": "v13.8.0.20261210001436",
+        "git_tag": "v13.8.0.20261227123315",
         "role": "storage",
-        "vm_name": "packer-storage-debian-13.8.0-20261210001436"
+        "vm_name": "packer-storage-debian-13.8.0-20261227123315"
       }
     }
   ],
-  "last_run_uuid": "290a2a2b-5c2f-6f1e-73c7-9f69f9364893"
+  "last_run_uuid": "27653e6a-6891-d6ba-d53b-04e591e9880b"
 }
