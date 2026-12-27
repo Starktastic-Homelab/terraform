@@ -117,6 +117,27 @@ the check. `maintenance_apply.py` refuses again, PR merge and dispatch alike, af
 the clone check and any drain, and releases the lock: nothing has changed. The way out is a PR that bumps
 `rebuild_nonce` in `terraform.tfvars`, which replaces all three VMs. Destroy mode and the storage root are not checked.
 
+### Storage VM rebuild: the lift at plan time
+
+A PR asks for a rebuild of the storage VM by changing `generation` in `storage/terraform.tfvars`. Nothing else is needed.
+`prevent_destroy = true` stays in `storage/main.tf` for good and is never edited by hand; a test keeps it so.
+
+The PR's plan job (`validate-and-plan.yml`, step `Create storage root plan`) compares `generation` with `main`, the first
+parent of the merge commit it checks out. If it differs, the job copies `scripts/storage-lift.tf` to
+`storage/lift_override.tf` for that one plan and removes it again. The plan comment then says
+`LIFTED: generation <old> -> <new>; prevent_destroy is off in this plan only.` The saved plan carries the lift, so
+`apply.yml` applies it as any other plan, behind the delete guard below. `drift.yml` never lifts.
+
+**Merged, but not rebuilt** (the guard refused, or the apply failed): `main` asks for a generation that the real VM does
+not have. While VM 101 exists, every other terraform PR that gets a plan and every `drift.yml` run are red until it is
+settled; the plan comment says `REFUSED: this plan would destroy the storage VM`. The same line comes when something
+else forces a replace, for example a provider update: then read the plan job's log. The ways out of an open rebuild:
+
+- the guard refused: act on its reason, then re-run the failed job (below);
+- the apply failed, or the VM is tainted or half-created: a new PR that changes `generation` again. It lifts by itself.
+  Setting the old number back also works, as long as the VM was never touched;
+- VM 101 is gone: any storage plan creates it, with no lift.
+
 ### Storage VM delete guard
 
 The storage VM's destroy is a hard stop, so nothing may write to it by then. When a storage plan deletes it (a replace

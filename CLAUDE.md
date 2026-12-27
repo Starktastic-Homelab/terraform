@@ -63,7 +63,9 @@ overview is `../CLAUDE.md`.
 - **A PR may change one root**: the plan fails when both the k3s root and `storage/` plan changes, and the apply
   checks it again before the lock. `storage/` applies from its own saved plan (S3 `pr-<n>/<head sha>/storage/`) in
   normal mode only, after the k3s step, through `maintenance_apply.py --chdir storage` under the same lock; never on
-  dispatch or in destroy mode, and it never dispatches Ansible. A plan that deletes the storage VM is refused, and the
+  dispatch or in destroy mode, and it never dispatches Ansible. A PR that changes `generation` in
+  `storage/terraform.tfvars` asks for a rebuild: its plan job lifts `prevent_destroy` for that one plan, so never edit
+  `prevent_destroy` by hand (`docs/storage-safe-maintenance.md`). A plan that deletes the storage VM is refused, and the
   lock released, unless its data disks stay and the cluster is drained (`docs/storage-safe-maintenance.md`, "Storage VM
   delete guard"). Without `storage/terraform.tfvars` its plan, apply
   and drift steps do nothing.
