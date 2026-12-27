@@ -144,9 +144,9 @@ class StorageRoot(unittest.TestCase):
                 self.assertIn('storage_template_name must be a PVE VM name', result.stdout + result.stderr)
 
     def test_generation_change_refused(self):
-        # Rebuild PR only (prevent_destroy lifted): the change plans the replace. The restore PR reverts this.
-        self.assertEqual(actions(self.plan_against(self.state, '-var=generation=2')),
-                         {VM: ['delete', 'create'], GENERATION: ['update']})
+        result = self.plan_against(self.state, '-var=generation=2', success=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Instance cannot be destroyed', result.stdout + result.stderr)
 
     def test_data_disks_attach_existing(self):
         vm = self.planned_vm()
@@ -246,8 +246,8 @@ class StorageRoot(unittest.TestCase):
                          (True, False, False))
         self.assertFalse(vm['reboot_after_update'])
         self.assertEqual(vm['cpu'][0]['type'], 'host')
-        # Rebuild PR only (prevent_destroy lifted): the destroy plan is allowed. The restore PR reverts this.
-        self.assertEqual(actions(self.plan_against(self.state, '-destroy')), {VM: ['delete'], GENERATION: ['delete']})
+        result = self.plan_against(self.state, '-destroy', success=False)
+        self.assertIn('Instance cannot be destroyed', result.stdout + result.stderr)
 
     def test_cloud_init_user_and_keys(self):
         vm = self.planned_vm()
