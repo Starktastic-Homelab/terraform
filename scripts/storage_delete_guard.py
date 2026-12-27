@@ -7,9 +7,13 @@ It only checks: it never cordons, drains or uncordons. It does not count iSCSI s
 gate of the rebuild runbook does.
 
 Reasons name nodes, VMs, volumes and disk interfaces only, never a plan value.
+
+Usage: python3 storage_delete_guard.py < plan.json   (the disk check only; exit 1 on a refusal)
 """
+import json
 import re
 import subprocess
+import sys
 
 VM = 'proxmox_virtual_environment_vm'
 DRIVER = 'org.democratic-csi.node-manual'
@@ -64,3 +68,13 @@ def cluster_refusal(kubectl, vms):
         return 'volumes still attached: ' + ', '.join(sorted(
             '%s on %s' % (a['source'].get('persistentVolumeName'), a['nodeName']) for a in attachments))
     return ''
+
+
+if __name__ == '__main__':
+    plan = json.load(sys.stdin)
+    refusal = disk_refusal(plan)
+    if refusal:
+        print('REFUSED: ' + refusal)
+        sys.exit(1)
+    print('NOTICE: this plan deletes the storage VM; apply refuses unless every node is cordoned and no volume is attached.'
+          if storage_deletes(plan) else 'No storage VM delete.')

@@ -146,6 +146,17 @@ jobs:
             echo "❌ This PR changes both the k3s root and the storage root; split it into one PR per root."
             exit 1
           fi
+          # A wrong data disk turns the PR red before anyone drains; maintenance_apply.py checks it again, with the cluster.
+          # No pipe: a failed show fails the step. plan.json holds prior state: removed here and by the cleanup step.
+          if [ "$EXIT_CODE" -eq 2 ]; then
+            terraform -chdir=storage show -json plan.tfplan > storage/plan.json
+            GUARD=0
+            python3 scripts/storage_delete_guard.py < storage/plan.json >> plan.log || GUARD=1
+            rm -f storage/plan.json
+            tail -n 1 plan.log
+            base64 plan.log > plan.log.b64
+            exit "$GUARD"
+          fi
 
       # A fresh plan must compare equal: this proves the check apply.yml runs before its lock (and a Terraform bump).
       - name: Self-test the stale plan check
@@ -219,7 +230,7 @@ jobs:
 
       - name: Remove saved plan from the runner workspace
         if: always()
-        run: rm -f plan.tfplan plan.json gate.log plan.exitcode plan.log plan.log.b64 storage/plan.tfplan storage/plan.exitcode storage/plan.log
+        run: rm -f plan.tfplan plan.json gate.log plan.exitcode plan.log plan.log.b64 storage/plan.tfplan storage/plan.json storage/plan.exitcode storage/plan.log
 
   comment:
     name: Comment plan in Pull Request
