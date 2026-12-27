@@ -1,8 +1,8 @@
-# Everything that must rebuild the VM: the template, the control-plane incarnation (workers) and the nonce.
+# Everything that must rebuild the VM: the template and the nonce.
 # A create of this resource fires no replace_triggered_by, so adopting the VMs replaces nothing (terraform v1.17.3
 # eval_context_builtin.go:430). After a replace whose destroy failed, bump rebuild_nonce (ADR 0017 D50(i)).
 resource "terraform_data" "generation" {
-  input = jsonencode([var.template_name, var.control_plane_incarnation, var.rebuild_nonce])
+  input = jsonencode([var.template_name, var.rebuild_nonce])
 }
 
 # Mirrors the live qm config key for key (evidence/5.13/qm-config-before.txt): an imported VM drifts in full.

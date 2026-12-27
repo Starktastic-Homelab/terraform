@@ -142,14 +142,3 @@ variable "pci_mapping" {
   description = "PVE PCI resource mapping passed through as hostpci0; null adds none"
   default     = null
 }
-
-variable "control_plane_incarnation" {
-  type        = string
-  description = "The control-plane VM's first MAC, which a worker rebuilds on; null disables coordinated rebuilding"
-  default     = null
-
-  validation {
-    condition     = var.control_plane_incarnation == null || can(regex("^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$", var.control_plane_incarnation))
-    error_message = "Coordinated rebuilding requires the control-plane VM's MAC address."
-  }
-}
