@@ -56,8 +56,11 @@ jobs:
     container:
       image: hashicorp/terraform:1.17.3
     steps:
+      # Depth 2: the storage plan compares with HEAD^1, the main this merge commit is made against.
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       - name: Validate Terraform template
         env:
@@ -126,15 +129,36 @@ jobs:
           apk add --no-cache jq
           . scripts/storage_template_env.sh
 
+          # prevent_destroy stays true on main. A PR that changes generation asks for a rebuild, so it is lifted for this
+          # one plan; the saved plan carries the lift. safe.directory: the checkout belongs to another user.
+          read_generation() { sed -n 's/^generation *= *"\([^"]*\)".*/\1/p'; }
+          NEW="$(read_generation < storage/terraform.tfvars)"
+          OLD="$(git -c safe.directory="$PWD" show HEAD^1:storage/terraform.tfvars | read_generation)"
+          if [ -z "$NEW" ] || [ -z "$OLD" ]; then
+            echo "❌ Cannot read generation in storage/terraform.tfvars (main: '$OLD', this PR: '$NEW')."
+            exit 1
+          fi
+          printf '\n## storage root\n\n' >> plan.log
+          if [ "$NEW" != "$OLD" ]; then
+            cp scripts/storage-lift.tf storage/lift_override.tf
+            echo "LIFTED: generation $OLD -> $NEW; prevent_destroy is off in this plan only." >> plan.log
+          fi
+
           set +e
-          terraform -chdir=storage plan -no-color -input=false -detailed-exitcode -out=plan.tfplan > storage/plan.log
+          terraform -chdir=storage plan -no-color -input=false -detailed-exitcode -out=plan.tfplan > storage/plan.log 2> storage/plan.err
           EXIT_CODE=$?
+          rm -f storage/lift_override.tf
           set -e
 
           cat storage/plan.log
+          cat storage/plan.err >&2
           echo "$EXIT_CODE" > storage/plan.exitcode
-          printf '\n## storage root\n\n' >> plan.log
           cat storage/plan.log >> plan.log
+          # Our own words only: Terraform's error text stays in the job log.
+          if [ "$EXIT_CODE" -eq 1 ] && grep -q 'Instance cannot be destroyed' storage/plan.err; then
+            echo 'REFUSED: this plan would destroy the storage VM, and this PR does not change generation.' >> plan.log
+            echo 'Either a merged rebuild has not run yet, or something else forces a replace: see docs/storage-safe-maintenance.md.' >> plan.log
+          fi
           base64 plan.log > plan.log.b64
           echo 'planned=true' >> "$GITHUB_OUTPUT"
 
@@ -230,7 +254,7 @@ jobs:
 
       - name: Remove saved plan from the runner workspace
         if: always()
-        run: rm -f plan.tfplan plan.json gate.log plan.exitcode plan.log plan.log.b64 storage/plan.tfplan storage/plan.json storage/plan.exitcode storage/plan.log
+        run: rm -f plan.tfplan plan.json gate.log plan.exitcode plan.log plan.log.b64 storage/plan.tfplan storage/plan.json storage/plan.exitcode storage/plan.log storage/plan.err storage/lift_override.tf
 
   comment:
     name: Comment plan in Pull Request

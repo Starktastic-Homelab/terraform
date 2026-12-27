@@ -54,13 +54,15 @@ class Sandbox:
         (self.dir / 'scripts').symlink_to(ROOT / 'scripts')
         (self.dir / 'storage').mkdir()
         if tfvars:
-            (self.dir / 'storage/terraform.tfvars').write_text('vm_id = 250\n')
+            (self.dir / 'storage/terraform.tfvars').write_text('vm_id = 250\ngeneration = "3"\n')
         if manifest is not None:
             (self.dir / 'packer-manifest.json').write_text(json.dumps({'builds': list(manifest)}))
         self.bin = self.dir / 'bin'
         self.bin.mkdir()
         self.fake('terraform', 'echo "$*" >> "$CALLS"\ncase " $* " in *" plan "*)\n'
                   '  echo "$TF_VAR_storage_template_vmid $TF_VAR_storage_template_name" >> "$CALLS.vars"\n'
+                  '  if [ -f storage/lift_override.tf ]; then echo lifted >> "$CALLS"; fi\n'
+                  '  if [ -n "$PLAN_ERROR" ]; then echo "$PLAN_ERROR" >&2; fi\n'
                   '  echo fake plan; exit %d;; esac\n' % plan_exit)
         self.fake('apk', 'exit 0\n')
         self.fake('python3', 'if [ "$1" = -c ]; then exec %s "$@"; fi\necho "$*" >> "$CALLS"\n' % sys.executable)
@@ -132,14 +134,66 @@ class PlanWorkflow(unittest.TestCase):
         self.job = workflow('validate-and-plan.yml')['jobs']['validate-and-plan']
         self.plan = step(self.job, 'id', 'storage-plan')
 
-    def run_plan(self, k3s_exit, storage_exit, tfvars=True, guard_exit=0, **manifest):
+    def run_plan(self, k3s_exit, storage_exit, tfvars=True, guard_exit=0, old='generation          = "3"',
+                 plan_error='', **manifest):
         box = Sandbox(self, plan_exit=storage_exit, tfvars=tfvars, **manifest)
         box.fake('python3', 'if [ "$1" = -c ]; then exec %s "$@"; fi\necho "$*" >> "$CALLS"\n'
                  'if [ "$1" = scripts/storage_delete_guard.py ]; then echo guard line; exit %d; fi\n'
                  % (sys.executable, guard_exit))
         (box.dir / 'plan.exitcode').write_text('%d\n' % k3s_exit)
         (box.dir / 'plan.log').write_text('k3s plan\n')
-        return box, box.run(self.plan['run'], workflow_env(self.job, self.plan))
+        # git show of main's terraform.tfvars; old=None is a git that fails.
+        (box.dir / 'main.tfvars').write_text((old or '') + '\n')
+        box.fake('git', 'echo "git $*" >> "$CALLS"\n' + ('exit 128\n' if old is None else 'cat main.tfvars\n'))
+        return box, box.run(self.plan['run'], dict(workflow_env(self.job, self.plan), PLAN_ERROR=plan_error))
+
+    def lift(self, box):
+        self.assertFalse((box.dir / 'storage/lift_override.tf').exists())  # never left behind
+        return 'lifted' in box.read('calls').splitlines()
+
+    def test_changed_generation_lifts_this_plan_only(self):
+        box, run = self.run_plan(0, 2, old='generation = "2"')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue(self.lift(box))
+        self.assertIn('LIFTED: generation 2 -> 3; prevent_destroy is off in this plan only.',
+                      box.read('plan.log').splitlines())
+        self.assertIn('show HEAD^1:storage/terraform.tfvars', box.read('calls'))
+        checkout = step(self.job, 'name', 'Checkout repository')
+        self.assertEqual(checkout['with']['fetch-depth'], 2)  # HEAD^1 is the main this plan is made against
+
+    def test_same_generation_lifts_nothing(self):
+        for old in ('generation          = "3"', '\ngeneration="3"'):  # another place or spacing is no change
+            with self.subTest(old=old):
+                box, run = self.run_plan(0, 0, old=old)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn('show HEAD^1:storage/terraform.tfvars', box.read('calls'))
+                self.assertFalse(self.lift(box))
+                self.assertNotIn('LIFTED', box.read('plan.log'))
+
+    def test_failed_lifted_plan_leaves_no_override(self):
+        box, run = self.run_plan(0, 1, old='generation = "2"')
+        self.assertNotEqual(run.returncode, 0)
+        self.assertTrue(self.lift(box))
+        self.assertIn('storage/lift_override.tf',
+                      step(self.job, 'name', 'Remove saved plan from the runner workspace')['run'])
+
+    def test_unreadable_generation_fails_before_the_plan(self):
+        for old in (None, 'vm_id = 101', 'generation = var.x'):
+            with self.subTest(old=old):
+                box, run = self.run_plan(0, 2, old=old)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn('generation', run.stdout + run.stderr)
+                self.assertFalse([c for c in box.read('calls').splitlines() if c.startswith('-chdir=storage plan')])
+
+    def test_refused_destroy_says_why_in_the_comment(self):
+        box, run = self.run_plan(0, 1, plan_error='Error: Instance cannot be destroyed secret-detail')
+        self.assertNotEqual(run.returncode, 0)
+        comment = base64.b64decode(box.read('plan.log.b64')).decode()
+        self.assertIn('REFUSED: this plan would destroy the storage VM, and this PR does not change generation.', comment)
+        self.assertNotIn('secret-detail', comment)  # Terraform's own text stays in the job log
+        self.assertIn('secret-detail', run.stdout + run.stderr)
+        box, _ = self.run_plan(0, 1, plan_error='Error: something else')
+        self.assertNotIn('REFUSED', box.read('plan.log'))
 
     def test_k3s_plan_prefix_unchanged(self):
         upload = step(self.job, 'name', 'Upload Terraform plan and exitcode to S3')
