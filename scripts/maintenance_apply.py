@@ -10,6 +10,7 @@ import check_clone_source
 from maintenance_lock import acquire, verify, release, advance
 from adoption_gate import adoption_violations, import_blocks
 from k3s_replace_guard import k3s_replacements, new_master_keeps_workers
+from storage_delete_guard import cluster_refusal, disk_refusal, storage_deletes
 
 
 def execute(mode, saved_plan, root=Path('/maintenance'), workdir=None):
@@ -109,6 +110,17 @@ def execute(mode, saved_plan, root=Path('/maintenance'), workdir=None):
                     release(root, owner, nonce)
                     raise SystemExit(f'Refusing apply: clone source {vmid} is missing, not a template, misnamed or'
                                      ' unreadable, or the plan lacks its template VMID, template name or virtio0 root disk')
+            if workdir and storage_deletes(plan):
+                def kubectl(*args):
+                    return json.loads(run('kubectl', *args, '-o', 'json', '--request-timeout=30s', capture=True).stdout)
+                try:
+                    refusal = disk_refusal(plan) or cluster_refusal(
+                        kubectl, check_clone_source.get('cluster/resources?type=vm'))
+                except Exception as error:  # the type only: a message could quote the plan
+                    refusal = 'could not be checked (%s)' % type(error).__name__
+                if refusal:
+                    release(root, owner, nonce)  # nothing has changed yet, so the refusal holds no lock
+                    raise SystemExit('Refusing apply: storage guard: ' + refusal)
             # shortcut: drains on any k3s replace without reading VolumeAttachments; after Retirement retained volumes are
             # always staged. Read node-manual VolumeAttachments if that ever stops holding.
             replaces = k3s_replacements(plan) if mode == 'normal' and not workdir else []
