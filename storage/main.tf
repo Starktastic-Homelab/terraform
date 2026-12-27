@@ -92,6 +92,7 @@ resource "proxmox_virtual_environment_vm" "storage" {
   }
 
   # Hard stop on purpose: prevent_destroy limits a destroy to the rebuild PR pair after the writer drain, and the data disks are kept.
+  # storage_delete_guard.py refuses the destroy at apply time unless the cluster is drained.
   stop_on_destroy                      = true
   purge_on_destroy                     = false
   delete_unreferenced_disks_on_destroy = false
