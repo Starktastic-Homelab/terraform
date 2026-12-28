@@ -30,7 +30,7 @@ image. When an apply changes anything, this repository sends the `repository_dis
 ### What Terraform creates
 
 <p align="center">
-  <img src="docs/diagrams/cluster-topology.svg" alt="Cluster topology: the Debian 13 template VM 901 is cloned into kube-master-01, kube-worker-01 and kube-worker-02 ; each VM has an address on bridges vmbr0 and vmbr1, each worker gets a GPU virtual function, and both workers are recreated when the control plane's MAC address changes.">
+  <img src="docs/diagrams/cluster-topology.svg" alt="Cluster topology: the Debian 13 template VM 901 is cloned into kube-master-01, kube-worker-01 and kube-worker-02 ; each VM has an address on bridges vmbr0 and vmbr1, each worker gets a GPU virtual function, and all three VMs are recreated together when the template name or rebuild_nonce changes.">
 </p>
 
 | VM | ID | Tags | Size | `vmbr0` (management) | `vmbr1` (services) | PCI device |
@@ -50,12 +50,13 @@ static addresses and the DNS server.
   the address ansible connects to.
 - **The GPU comes from a Proxmox resource mapping.** Each worker asks for one device from the PCI mapping
   `k3s-worker-gpus`, so no host PCI address appears in this repository.
-- **Workers follow the control plane.** A replaced control plane starts a fresh cluster, and the retained
+- **A new control plane takes every worker.** A replaced control plane starts a fresh cluster, and the retained
   CSI volumes require the old workers to disappear with it. Each VM's `terraform_data.generation` holds
-  the template name, the control plane's first MAC address (workers only) and `rebuild_nonce`, and
-  `replace_triggered_by` replaces the VM when it changes. Proxmox issues a new MAC on every clone, so a new
-  control plane recreates both workers, and a retry after an interrupted apply still catches a worker
-  that was left behind. Worker-only changes stay independent. The rule needs exactly one control plane.
+  the template name and `rebuild_nonce`, the same two values for all three VMs, and `replace_triggered_by`
+  replaces the VM when it changes. So a new image or a nonce bump rebuilds all three: the workers are destroyed
+  before the control plane and created after it (`depends_on`). A plan that creates a control-plane VM and keeps
+  a worker is refused, in the pull request and again before the apply (`scripts/k3s_replace_guard.py`).
+  Worker-only changes stay independent.
   After a replace whose destroy failed, the generation has already moved on: bump `rebuild_nonce` in a
   pull request instead of dispatching (`docs/storage-safe-maintenance.md`).
 - **No data disks on the k3s VMs.** Retained volumes live on the storage VM and reach the workers over
@@ -144,9 +145,9 @@ comes back clean it comments and closes the issue.
 
 | Path | What it holds |
 |---|---|
-| `main.tf` | The two module calls, the address arithmetic and the rebuild cohort wiring |
+| `main.tf` | The two module calls, the address arithmetic and the order of workers and control plane |
 | `modules/vm/` | The `proxmox_virtual_environment_vm` resource and its `terraform_data.generation`: disk, NICs, cloud-init, the PCI mapping, lifecycle rules |
-| `variables.tf`, `terraform.tfvars` | Counts, sizes, bridges and the cohort switch |
+| `variables.tf`, `terraform.tfvars` | Counts, sizes, bridges and `rebuild_nonce` |
 | `providers.tf` | The S3 backend and the pinned `bpg/proxmox` provider |
 | `outputs.tf` | IDs, names and addresses of the nodes |
 | `packer-manifest.json` | Written by packer's pull request; the `k3s` entry's `custom_data.vm_name` is read, by name |
@@ -212,7 +213,7 @@ change needs one, add the label `apply-approved`, and merge.
 ## Operations
 
 - [Storage-safe maintenance](docs/storage-safe-maintenance.md): the maintenance lock, the `drained_nodes`
-  hand-off, recovery after a failed run and coordinated control-plane replacement. The CSI
+  hand-off, recovery after a failed run and the rule that a new control plane takes every worker. The CSI
   sections are history since the Proxmox CSI retirement (December 2026).
 - [Security policy](SECURITY.md): how to report a vulnerability.
 

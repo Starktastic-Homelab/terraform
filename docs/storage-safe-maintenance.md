@@ -180,7 +180,7 @@ A refusal (`Refusing apply: storage guard: <reason>`) changes nothing and releas
 Limits: it does not count iSCSI sessions on the storage VM (the runbook's drain gate does), it does not check a plan that
 only updates the VM, and Proxmox's status can lag by some seconds, so start no k3s VM during the apply.
 
-### Coordinated control-plane replacement
+### A new control plane takes every worker
 
 The accepted policy is to rebuild all three k3s VMs when the sole control-plane
 VM is replaced. Worker-only replacements remain independent. In-place control-plane
@@ -188,21 +188,11 @@ CPU/memory changes do not require a worker rebuild. The ordinary Packer → Terr
 → Ansible handoff remains the entry point; no Velero checkpoint or additional
 per-rebuild confirmation is introduced.
 
-Source preparation defaults `rebuild_workers_with_control_plane` to `false`.
-Enable it only in the separately reviewed storage activation/rebuild change:
-**first activation replaces both existing workers**, because their resource state
-has no control-plane marker yet. Keep it enabled afterwards. Turning it off also
-changes that marker and can replace workers; it is not a non-disruptive rollback.
-This source PR must have a real provider plan showing no current VM changes.
-
-When enabled, each worker's `terraform_data.generation` input holds the control plane's first
-MAC address (`network_device[0].mac_address`, module output `incarnation`), beside the template
-name and `rebuild_nonce`, and the VM's `replace_triggered_by` names that resource.
-A planned master replacement makes its MAC unknown and forces worker replacement;
-a completed master recreation leaves a different MAC, so a retry still replaces
-any surviving worker whose stored marker is old. Numeric VMIDs and provider resource
-IDs can be reused and are not sufficient generation identities. The policy requires
-exactly one master with a known MAC; multi-master recovery needs separate design.
+Each VM's `terraform_data.generation` input holds the template name and `rebuild_nonce`, the same two values
+for all three VMs, and the VM's `replace_triggered_by` names that resource. A new Packer image or a nonce bump
+therefore replaces all three, and `depends_on` on the worker module destroys the workers before the control
+plane and creates them after it. Nothing in the configuration replaces the control plane alone. A plan that
+does so anyway (a `-replace`, a VM that is gone from Proxmox) is refused by the new-control-plane check above.
 A create of the generation fires no replace (terraform v1.17.3), so adopting the VMs replaced nothing.
 
 The existing apply workflow dispatches Ansible only after Terraform succeeds.
@@ -217,10 +207,11 @@ this VM lifecycle.
 `python3 scripts/tests/test-rebuild-cohort.py` runs real pinned-provider plans in a
 temporary local backend with synthetic bpg state, a closed loopback API endpoint and
 refresh disabled. It never applies. Initial provider
-installation may need network access. The checks cover no-op and in-place changes,
-master/worker/image replacement, interrupted replacement retries, inert source
-defaults, first activation and missing master identity. Runtime power-off/deletion,
-MAC regeneration, retained storage survival and the integrated Ansible handoff still
+installation may need network access. The checks cover the adopted no-op plan, the order of
+workers and control plane in the apply graph, a new image that replaces all three VMs, a
+control-plane-only replace that keeps the workers and is refused, and the nonce bump after a
+failed destroy. Runtime power-off/deletion,
+retained storage survival and the integrated Ansible handoff still
 need disposable-lab qualification before activation. The paired drain handoff moves
 readiness and uncordoning after Ansible installs k3s and before application bootstrap;
 offline checks and a no-op production plan do not qualify a live replacement.

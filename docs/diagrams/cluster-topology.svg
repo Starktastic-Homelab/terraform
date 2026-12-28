@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1100" height="800" viewBox="0 0 1100 800" role="img" aria-labelledby="t d">
   <title id="t">Cluster topology: three K3s VMs cloned from one template</title>
-  <desc id="d">Terraform reads the template name from packer-manifest.json and clones the Debian 13 template, VM 901, into three VMs: kube-master-01 (VM 200, 4 vCPU, 12 GB memory), kube-worker-01 (VM 201) and kube-worker-02 (VM 202), each worker with 6 vCPU and 24 GB memory. Every VM has a 96 GB disk and two network interfaces: one on bridge vmbr0, the management network 10.9.9.0/24, and one on bridge vmbr1, the services network 10.9.8.0/24, with host addresses .50, .51 and .52. Each worker also gets a GPU virtual function through the Proxmox PCI mapping k3s-worker-gpus. Each worker's replace_triggered_by generation holds the control plane's first network MAC address, so replacing the control plane recreates both workers.</desc>
+  <desc id="d">Terraform reads the template name from packer-manifest.json and clones the Debian 13 template, VM 901, into three VMs: kube-master-01 (VM 200, 4 vCPU, 12 GB memory), kube-worker-01 (VM 201) and kube-worker-02 (VM 202), each worker with 6 vCPU and 24 GB memory. Every VM has a 96 GB disk and two network interfaces: one on bridge vmbr0, the management network 10.9.9.0/24, and one on bridge vmbr1, the services network 10.9.8.0/24, with host addresses .50, .51 and .52. Each worker also gets a GPU virtual function through the Proxmox PCI mapping k3s-worker-gpus. Each VM's replace_triggered_by generation holds the template name and rebuild_nonce, so a new image or a nonce bump recreates all three VMs, and a plan that creates a control plane and keeps a worker is refused.</desc>
   <defs>
     <radialGradient id="ga"><stop offset="0" stop-color="#3B82F6" stop-opacity=".55"/><stop offset="1" stop-color="#3B82F6" stop-opacity="0"/></radialGradient>
     <radialGradient id="gb"><stop offset="0" stop-color="#6366F1" stop-opacity=".45"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
@@ -156,14 +156,13 @@
     <text x="40" y="376">rebuild</text>
     <text x="40" y="392">cohort</text>
   </g>
-  <path class="side" d="M426 380H476M455 380V358Q455 352 461 352H757Q763 352 763 358V374Q763 380 769 380H784"/><path class="sidehead" d="M485 380l-9 -5v10z"/><path class="sidehead" d="M793 380l-9 -5v10z"/>
-  <rect class="wf" x="178" y="366" width="246" height="28" rx="8"/><text class="wft mono" x="188" y="384.55" font-size="13">net0 mac_address</text>
+  <rect class="wf" x="178" y="366" width="246" height="28" rx="8"/><text class="wft mono" x="188" y="384.55" font-size="13">replace_triggered_by</text>
   <rect class="wf" x="486" y="366" width="246" height="28" rx="8"/><text class="wft mono" x="496" y="384.55" font-size="13">replace_triggered_by</text>
   <rect class="wf" x="794" y="366" width="246" height="28" rx="8"/><text class="wft mono" x="804" y="384.55" font-size="13">replace_triggered_by</text>
   <g class="t2" font-size="12.5">
-    <text x="178" y="411">new on every clone or recreation</text>
-    <text x="486" y="411">a new MAC recreates this worker</text>
-    <text x="794" y="411">a new MAC recreates this worker</text>
+    <text x="178" y="411">template name or rebuild_nonce</text>
+    <text x="486" y="411">template name or rebuild_nonce</text>
+    <text x="794" y="411">template name or rebuild_nonce</text>
   </g>
 
   <!-- bridges -->
@@ -199,7 +198,7 @@
     <text class="t3" x="40" y="728">Addresses</text>
     <text class="t1" x="150" y="728"><tspan class="mono" font-size="12.5">cidrhost(base_cidr, start_offset + index)</tspan>, offset 50, workers after the control plane. Only <tspan class="mono" font-size="12.5">vmbr1</tspan> has a gateway.</text>
     <text class="t3" x="40" y="751">Rebuild cohort</text>
-    <text class="t1" x="150" y="751">A replaced control plane gets a new UUID, so Terraform recreates both workers with it.</text>
+    <text class="t1" x="150" y="751">A new template name or <tspan class="mono" font-size="12.5">rebuild_nonce</tspan> recreates all three VMs; a new control plane that keeps a worker is refused.</text>
     <text class="t3" x="40" y="774">Data disks</text>
     <text class="t1" x="150" y="774">None on these VMs: retained volumes come over iSCSI from the storage VM (ADR 0017).</text>
   </g>
