@@ -116,8 +116,10 @@ next. Never commit `.terraform/`, `.terraform.lock.hcl` or `*.tfplan`.
 
 ## Gotchas and past decisions
 
-- `rebuild_workers_with_control_plane = true` is live: replacing the master replaces every worker, and
-  the module requires exactly one master. A new Packer image replaces all VMs.
+- A new control plane takes every worker. Each VM's generation holds the template name and `rebuild_nonce`,
+  so a new Packer image or a nonce bump replaces all three VMs (workers destroyed first and created last,
+  `depends_on` in `main.tf`), and `scripts/k3s_replace_guard.py` refuses a plan that creates a master and
+  keeps a worker.
 - Worker IPs/VMIDs are offset by `master_count` (`main.tf`); NIC 0 (`ipconfig0`) is Ansible's address.
 - The k3s VMs carry no data disks and join no pool: retained volumes are iSCSI from the storage VM (apps ADR
   0017; Proxmox CSI and pool `k3s-csi` retired December 2026). Never add Terraform-managed SCSI disks.
