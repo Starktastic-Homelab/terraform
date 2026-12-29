@@ -13,6 +13,51 @@ from k3s_replace_guard import k3s_replacements, new_master_keeps_workers
 from storage_delete_guard import cluster_refusal, disk_refusal, storage_deletes
 
 
+def plan_refusal(plan, workdir):
+    """Why this root's plan must not be applied ('' when it may be). Reads PVE, never the cluster."""
+    try:
+        gate = adoption_violations(plan, workdir or '.')
+    except Exception as error:  # the type only: a message could quote the plan
+        gate = ['plan unreadable (%s)' % type(error).__name__]
+    if gate:
+        return 'adoption gate: ' + '; '.join(gate)
+    refusal = '' if workdir else new_master_keeps_workers(plan)
+    if refusal:
+        return refusal
+    creates = [c for c in plan.get('resource_changes', []) if c.get('type') == 'proxmox_virtual_environment_vm'
+               and 'create' in c['change']['actions']]
+    if creates and workdir is None:
+        # k3s: every create clones the manifest's template; the clone grows virtio0, so no root-disk comparison.
+        vmids = 'unknown'
+        try:
+            vmids = sorted({int(c['change']['after']['clone'][0]['vm_id']) for c in creates})
+            name = plan['variables']['base_vm_name']['value']
+            ok = bool(name) and all(check_clone_source.main(v, name=name) == 0 for v in vmids)
+        except Exception:
+            ok = False
+        if not ok:
+            return ('clone source %s is missing, not a template, misnamed or unreadable,'
+                    ' or a create lacks its clone VMID or the plan its base_vm_name'
+                    % (', '.join(map(str, vmids)) if isinstance(vmids, list) else vmids))
+    elif creates:
+        create = creates[0]
+        # From the saved plan, not the checkout: no HCL parser here, and the checkout commit is unverified.
+        vmid = 'unknown'
+        try:
+            vmid = int(plan['variables']['storage_template_vmid']['value'])
+            root_disk = next(((d['datastore_id'], d['size']) for d in (create['change'].get('after') or {}).get('disk') or []
+                              if d.get('interface') == 'virtio0'), None)
+            name = plan['variables']['storage_template_name']['value']
+            # No planned root disk or template name would skip that comparison, so it refuses (fail closed).
+            ok = root_disk is not None and bool(name) and check_clone_source.main(vmid, root_disk, name=name) == 0
+        except Exception:
+            ok = False
+        if not ok:
+            return (f'clone source {vmid} is missing, not a template, misnamed or'
+                    ' unreadable, or the plan lacks its template VMID, template name or virtio0 root disk')
+    return ''
+
+
 def execute(mode, saved_plan, root=Path('/maintenance'), workdir=None):
     """root is the lock root; workdir is the Terraform root, which applies a saved plan in normal mode only."""
     if mode not in ('normal', 'drain', 'destroy'):
@@ -66,50 +111,10 @@ def execute(mode, saved_plan, root=Path('/maintenance'), workdir=None):
             if not saved_plan:
                 run('terraform', 'plan', '-out=plan.tfplan')
             plan = json.loads(run('terraform', 'show', '-json', 'plan.tfplan', capture=True).stdout)
-            try:
-                gate = adoption_violations(plan, workdir or '.')
-            except Exception as error:  # the type only: a message could quote the plan
-                gate = ['plan unreadable (%s)' % type(error).__name__]
-            if gate:
-                release(root, owner, nonce)  # nothing has changed yet, so the refusal holds no lock
-                raise SystemExit('Refusing apply: adoption gate: ' + '; '.join(gate))
-            refusal = '' if workdir else new_master_keeps_workers(plan)
+            refusal = plan_refusal(plan, workdir)
             if refusal:
                 release(root, owner, nonce)  # nothing has changed yet, so the refusal holds no lock
                 raise SystemExit('Refusing apply: ' + refusal)
-            creates = [c for c in plan.get('resource_changes', []) if c.get('type') == 'proxmox_virtual_environment_vm'
-                       and 'create' in c['change']['actions']]
-            if creates and workdir is None:
-                # k3s: every create clones the manifest's template; the clone grows virtio0, so no root-disk comparison.
-                vmids = 'unknown'
-                try:
-                    vmids = sorted({int(c['change']['after']['clone'][0]['vm_id']) for c in creates})
-                    name = plan['variables']['base_vm_name']['value']
-                    ok = bool(name) and all(check_clone_source.main(v, name=name) == 0 for v in vmids)
-                except Exception:
-                    ok = False
-                if not ok:
-                    release(root, owner, nonce)
-                    raise SystemExit('Refusing apply: clone source %s is missing, not a template, misnamed or unreadable,'
-                                     ' or a create lacks its clone VMID or the plan its base_vm_name'
-                                     % (', '.join(map(str, vmids)) if isinstance(vmids, list) else vmids))
-            elif creates:
-                create = creates[0]
-                # From the saved plan, not the checkout: no HCL parser here, and the checkout commit is unverified.
-                vmid = 'unknown'
-                try:
-                    vmid = int(plan['variables']['storage_template_vmid']['value'])
-                    root_disk = next(((d['datastore_id'], d['size']) for d in (create['change'].get('after') or {}).get('disk') or []
-                                      if d.get('interface') == 'virtio0'), None)
-                    name = plan['variables']['storage_template_name']['value']
-                    # No planned root disk or template name would skip that comparison, so it refuses (fail closed).
-                    ok = root_disk is not None and bool(name) and check_clone_source.main(vmid, root_disk, name=name) == 0
-                except Exception:
-                    ok = False
-                if not ok:
-                    release(root, owner, nonce)
-                    raise SystemExit(f'Refusing apply: clone source {vmid} is missing, not a template, misnamed or'
-                                     ' unreadable, or the plan lacks its template VMID, template name or virtio0 root disk')
             if workdir and storage_deletes(plan):
                 def kubectl(*args):
                     return json.loads(run('kubectl', *args, '-o', 'json', '--request-timeout=30s', capture=True).stdout)
