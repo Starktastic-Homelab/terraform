@@ -34,6 +34,9 @@ resource "proxmox_virtual_environment_vm" "storage" {
   initialization {
     datastore_id = var.cloudinit_datastore
 
+    # `upgrade` is left out on purpose: the template carries `ciupgrade: 0`, so a clone never upgrades packages on its
+    # first boot. Setting it here would rewrite the running VM's cloud-init drive.
+
     user_account {
       username = var.username
       keys     = var.ssh_pub_keys
