@@ -166,10 +166,7 @@ jobs:
             echo "❌ Storage root plan failed with error."
             exit 1
           fi
-          if [ "$EXIT_CODE" -eq 2 ] && [ "$(cat plan.exitcode)" = 2 ]; then
-            echo "❌ This PR changes both the k3s root and the storage root; split it into one PR per root."
-            exit 1
-          fi
+          # Both roots may change only for a joint rebuild; the step "Self-test the stale plan check" decides.
           # A wrong data disk turns the PR red before anyone drains; maintenance_apply.py checks it again, with the cluster.
           # No pipe: a failed show fails the step. plan.json holds prior state: removed here and by the cleanup step.
           if [ "$EXIT_CODE" -eq 2 ]; then

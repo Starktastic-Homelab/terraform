@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'scripts'))
+import maintenance_apply
 from maintenance_apply import execute
 from k3s_replace_guard import k3s_replacements, new_master_keeps_workers
 
@@ -33,6 +34,8 @@ VARS={'base_vm_name':{'value':BASE}}
 K3S_WORKER='module.worker_nodes[0].proxmox_virtual_environment_vm.vm'
 K3S_WORKER1='module.worker_nodes[1].proxmox_virtual_environment_vm.vm'
 K3S_MASTER='module.master_nodes[0].proxmox_virtual_environment_vm.vm'
+REPLACE=['delete','create']
+STORAGE='proxmox_virtual_environment_vm.storage'
 CANARY='module.canary.proxmox_virtual_environment_vm.vm'
 K3S_REPLACE={'resource_changes':[vm(K3S_WORKER,['delete','create'])],'variables':VARS}
 DRAIN=['--ignore-daemonsets','--delete-emptydir-data','--disable-eviction','--timeout=120s']
@@ -521,6 +524,168 @@ class WorkflowTests(unittest.TestCase):
                            ('empty TF_VAR_base_vm_name',lambda:os.environ.update(TF_VAR_base_vm_name=''))]:
             with self.subTest(name):refuse(setup)
 
+class JointTests(unittest.TestCase):
+    """execute_joint against a small fake cluster: cordon and uncordon change it, and the clock only moves on a sleep."""
+    def setUp(self):
+        WorkflowTests.setUp(self)
+        for node in self.nodes:node['status']={'conditions':[{'type':'Ready','status':'True'}]}
+        for root in ('.','storage'):
+            Path(root).mkdir(exist_ok=True);(Path(root)/'plan.tfplan').write_bytes(b'fixture');(Path(root)/'plan.exitcode').write_text('2\n')
+        data={'interface':'virtio1','datastore_id':'','path_in_datastore':'9990/retained','size':64}
+        root={'interface':'virtio0','datastore_id':'local-zfs','size':4}
+        storage=vm(STORAGE,REPLACE);storage['change'].update(before={'disk':[data,root]},after={'disk':[dict(data),dict(root)]})
+        self.plans={None:{'resource_changes':[vm(a,REPLACE) for a in (K3S_MASTER,K3S_WORKER,K3S_WORKER1)],'variables':dict(VARS)},
+                    'storage':{'resource_changes':[storage],'variables':{'storage_template_vmid':{'value':902},
+                                                                        'storage_template_name':{'value':'packer-storage-13.7.0-1'}}}}
+        self.reads=[];self.stages=[];self.now=0
+        clock=patch.multiple('maintenance_apply.time',monotonic=lambda:self.now,sleep=self.sleep);clock.start();self.addCleanup(clock.stop)
+
+    def sleep(self,seconds):self.now+=seconds
+
+    def run_command(self,args,**kwargs):
+        cwd=kwargs.get('cwd');self.commands.append(args);self.calls.append((cwd,args))
+        record=json.loads((self.lock/'operation.json').read_text());self.assertEqual(record['operation'],'terraform-joint')
+        self.stages.append(record['stage'])
+        if self.fail and self.fail in (cwd or '.')+': '+' '.join(args):raise subprocess.CalledProcessError(1,args)
+        out={}
+        if args[:3]==['terraform','show','-json']:
+            self.assertIs(kwargs['capture_output'],True);out=self.plans[cwd]
+        if args[:2] in (['kubectl','cordon'],['kubectl','uncordon']):
+            next(n for n in self.nodes if n['metadata']['name']==args[2])['spec']={'unschedulable':args[1]=='cordon'}
+        if args[:3]==['kubectl','get','nodes']:out={'items':self.nodes}
+        if args[:3]==['kubectl','get','volumeattachments']:
+            # One entry per read, the last one repeats; None is an API that does not answer.
+            # The CSI attacher runs on the master: once that is drained, nothing detaches any more.
+            step=self.reads.pop(0) if len(self.reads)>1 and not self.kubectl('drain')[2:] else (self.reads or [[]])[0]
+            if step is None:raise subprocess.CalledProcessError(1,args)
+            out={'items':step}
+        return subprocess.CompletedProcess(args,0,stdout=json.dumps(out))
+
+    def joint(self,error=None,pattern=''):
+        with patch('maintenance_apply.subprocess.run',side_effect=self.run_command):
+            if error is None:return maintenance_apply.execute_joint(self.lock)
+            with self.assertRaisesRegex(error,pattern) as caught:maintenance_apply.execute_joint(self.lock)
+        self.assertFalse(self.output.exists())
+        return str(caught.exception)
+
+    def applies(self):return [cwd for cwd,a in self.calls if a[:2]==['terraform','apply']]
+    def kubectl(self,verb):return [a[2] for a in self.commands if a[:2]==['kubectl',verb]]
+    def held(self):
+        path=self.lock/'operation.json'
+        return json.loads(path.read_text())['stage'] if path.exists() else None
+
+    def attachment(self):return {'spec':{'attacher':'org.democratic-csi.node-manual','nodeName':'worker','source':{'persistentVolumeName':'sonarr'}}}
+
+    def test_order(self):
+        self.joint()
+        kinds=[' '.join(a[:2]) if a[0]!='terraform' else (cwd or 'k3s')+' '+a[1] for cwd,a in self.calls]
+        self.assertEqual(kinds,['k3s init','k3s show','storage init','storage show','kubectl get']+['kubectl cordon']*2+['kubectl drain']*2+['kubectl get']*2
+                         +['kubectl drain']+['kubectl get']*2+['storage apply','k3s apply'])
+        self.assertEqual(self.kubectl('drain'),['worker','held-worker','master'])
+        self.assertTrue(all(a[3:]==DRAIN for a in self.commands if a[:2]==['kubectl','drain']))
+        self.assertTrue(all(a==['terraform','apply','plan.tfplan'] for a in self.commands if a[:2]==['terraform','apply']))
+        self.assertEqual(self.stages[-2:],['applying','applying-k3s']);self.assertEqual(set(self.stages[:-2]),{'acquired'})
+        self.assertIsNone(self.held())
+        self.assertEqual(self.output.read_text(),'has_changes=true\ndrained_nodes=["worker","master"]\n')
+
+    def test_any_refusal_comes_before_the_cordon(self):
+        def template(missing):return lambda:setattr(self.clone,'side_effect',lambda v,*a,**k:int(v==missing))
+        def actions(root,i,value):return lambda:self.plans[root]['resource_changes'][i]['change'].update(actions=value)
+        def adopt(root):return lambda:self.plans[root]['resource_changes'].append(vm(CANARY,['update'],importing=True,disk=[]))
+        for name,setup,pattern in [('no k3s template',template(901),'clone source 901'),('no storage template',template(902),'clone source 902'),
+                                   ('data disk',lambda:self.plans['storage']['resource_changes'][0]['change']['after']['disk'].pop(0),'data disk virtio1'),
+                                   ('k3s adoption',adopt(None),'adoption gate'),('storage adoption',adopt('storage'),'adoption gate'),
+                                   ('kept worker',actions(None,1,['no-op']),'keeps worker VMs'),
+                                   ('storage update',actions('storage',0,['update']),'joint rebuild'),
+                                   ('init fails',lambda:setattr(self,'fail','storage: terraform init'),'CalledProcessError'),
+                                   ('show fails',lambda:setattr(self,'fail','.: terraform show'),'CalledProcessError')]:
+            with self.subTest(name):
+                self.doCleanups();self.setUp();setup();self.joint(SystemExit,'Refusing apply: .*'+pattern)
+                self.assertFalse(any(a[0]=='kubectl' for a in self.commands));self.assertEqual((self.applies(),self.held()),([],None))
+
+    def test_waits_for_the_last_volume(self):
+        self.reads=[[self.attachment()],[self.attachment()],[]];self.joint()
+        self.assertEqual((self.now,self.applies()),(20,['storage',None]))
+
+    def test_read_error_while_waiting_is_not_drained(self):
+        self.pve.side_effect=[urllib.error.URLError('secret-detail'),self.vms,self.vms];self.joint()
+        self.assertEqual((self.now,self.applies()),(10,['storage',None]))
+
+    def test_silent_cluster_while_waiting_is_not_drained(self):
+        self.reads=[None,[]];self.joint()
+        self.assertEqual((self.now,self.applies()),(10,['storage',None]))
+
+    def test_read_error_until_the_limit_stops(self):
+        self.pve.side_effect=urllib.error.URLError('secret-detail')
+        self.assertNotIn('secret-detail',self.joint(SystemExit,'storage guard: .*URLError.*nothing was replaced'))
+        self.assertEqual((self.now,self.applies(),self.held()),(600,[],None))
+
+    def test_stuck_volume_brings_the_house_back(self):
+        self.reads=[[self.attachment()]];self.joint(SystemExit,'storage guard: .*sonarr on worker.*nothing was replaced, nodes uncordoned')
+        self.assertEqual(self.kubectl('uncordon'),['worker','master'])  # held-worker was cordoned before this run
+        self.assertNotIn('master',self.kubectl('drain'))
+        self.assertEqual((self.now,self.applies(),self.held()),(600,[],None))
+
+    def test_failed_cordon_brings_the_house_back(self):
+        self.fail='kubectl cordon master';self.joint(SystemExit,'cordon.*nothing was replaced, nodes uncordoned')
+        self.assertEqual(self.kubectl('uncordon'),['worker','master'])  # a failed cordon may still have reached the API
+        self.assertEqual((self.kubectl('drain'),self.applies(),self.held()),([],[],None))
+
+    def test_unreadable_nodes_stop_before_the_cordon(self):
+        self.fail='kubectl get nodes';self.joint(SystemExit,'nodes could not be read')
+        self.assertEqual((self.kubectl('cordon'),self.kubectl('uncordon'),self.applies(),self.held()),([],[],[],None))
+
+    def test_failed_uncordon_keeps_the_lock(self):
+        self.reads=[[self.attachment()]];self.fail='kubectl uncordon worker';self.joint(RuntimeError,'still cordoned: worker;.*lock')
+        self.assertEqual(self.kubectl('uncordon'),['worker','master'])
+        self.assertEqual((self.applies(),self.held()),([],'acquired'))
+
+    def test_lost_lock_stops_without_touching_the_cluster(self):
+        # Someone else's record: this run may neither uncordon nor apply.
+        def steal(seconds):
+            path=self.lock/'operation.json';path.write_text(json.dumps({**json.loads(path.read_text()),'nonce':'0'*64}))
+        self.reads=[[self.attachment()]]
+        with patch('maintenance_apply.time.sleep',side_effect=steal),self.assertRaises(Exception) as caught:self.joint(SystemExit)
+        self.assertNotIsInstance(caught.exception,(SystemExit,AssertionError))
+        self.assertEqual((self.kubectl('uncordon'),self.applies()),([],[]))
+
+    def test_failed_drain_with_everything_detached_goes_on(self):
+        self.fail='kubectl drain worker';self.joint()
+        self.assertEqual((self.kubectl('drain'),self.applies()),(['worker','held-worker','master'],['storage',None]))
+
+    def test_volume_check_runs_again_after_the_master_drain(self):
+        seen=[]
+        def run(args,**kwargs):
+            if args[:3]==['kubectl','drain','master']:self.reads=[[self.attachment()]];seen.append('drained')
+            return self.run_command(args,**kwargs)
+        with patch('maintenance_apply.subprocess.run',side_effect=run),self.assertRaisesRegex(SystemExit,'sonarr on worker'):
+            maintenance_apply.execute_joint(self.lock)
+        self.assertEqual((seen,self.applies(),self.held()),(['drained'],[],None))
+
+    def test_failed_storage_apply_never_touches_k3s(self):
+        self.fail='storage: terraform apply';self.joint(subprocess.CalledProcessError)
+        self.assertEqual((self.applies(),self.held(),self.kubectl('uncordon')),(['storage'],'applying',[]))
+
+    def test_failed_k3s_apply_keeps_the_lock(self):
+        self.fail='.: terraform apply';self.joint(subprocess.CalledProcessError)
+        self.assertEqual((self.applies(),self.held()),(['storage',None],'applying-k3s'))
+
+    def test_missing_plan_takes_no_lock(self):
+        for root in ('.','storage'):
+            for name,value in [('plan.exitcode','0'),('plan.exitcode',None),('plan.tfplan',None)]:
+                with self.subTest(root=root,name=name,value=value):
+                    self.doCleanups();self.setUp();path=Path(root)/name
+                    path.write_text(value) if value else path.unlink()
+                    self.joint(ValueError,'PR plan');self.assertEqual((self.commands,self.held()),([],None))
+
+    def test_cli_refuses_mixed_options(self):
+        for args,why in [(['--joint'],'--joint'),(['--joint','--saved-plan','--mode','normal'],'--joint'),
+                         (['--joint','--saved-plan','--chdir','storage'],'--joint'),(['--saved-plan'],'--mode')]:
+            with self.subTest(args=args):
+                run=subprocess.run([sys.executable,str(ROOT/'scripts/maintenance_apply.py'),*args],capture_output=True,text=True)
+                self.assertEqual(run.returncode,2,run.stderr);self.assertRegex(run.stderr,'error: .*'+why)
+                self.assertNotIn('unrecognized',run.stderr)
+
 class PreflightTests(unittest.TestCase):
     """apply_preflight.py against fake terraform: no lock helper is imported, so no lock can be taken."""
     def setUp(self):
@@ -530,10 +695,15 @@ class PreflightTests(unittest.TestCase):
         spec=importlib.util.spec_from_file_location('apply_preflight',ROOT/'scripts/apply_preflight.py')
         self.module=importlib.util.module_from_spec(spec);spec.loader.exec_module(self.module)
         run=patch.object(self.module.subprocess,'run',side_effect=self.run_command);run.start();self.addCleanup(run.stop)
+        self.output=Path(self.tmp.name)/'output';self.plans={}
+        env=patch.dict(os.environ,{'GITHUB_OUTPUT':str(self.output)});env.start();self.addCleanup(env.stop)
 
     def run_command(self,args,**kwargs):
         self.calls.append((kwargs.get('cwd'),args))
         if self.fail and self.fail in ' '.join(args):raise subprocess.CalledProcessError(1,args)
+        if args[:2]==['terraform','show']:
+            self.assertIs(kwargs['capture_output'],True)  # a plan may hold secrets
+            return subprocess.CompletedProcess(args,0,stdout=json.dumps(self.plans[kwargs['cwd']]))
         return subprocess.CompletedProcess(args,0,stdout=json.dumps(self.state[kwargs['cwd']]))
 
     def saved(self,root,code,lineage,serial,zipped=True):
@@ -566,10 +736,43 @@ class PreflightTests(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit,'Refusing apply: saved plan .*%s.* \\(root %s\\)'%(pattern.replace('saved plan ',''),re.escape(root))):self.module.main()
                     self.assertFalse(any(a[0]!='terraform' or a[1] in('apply','destroy','plan') for _,a in self.calls))
 
-    def test_both_roots_changed_refuses_without_terraform(self):
+    def both(self,k3s,storage):
         self.saved('.','2','L',7);self.saved('storage','2','S',3)
-        with self.assertRaisesRegex(SystemExit,'one root \\(D25\\)'):self.module.main()
-        self.assertEqual(self.calls,[])
+        self.plans={'.':{'resource_changes':[vm(a,actions) for a,actions in zip((K3S_MASTER,K3S_WORKER,K3S_WORKER1),k3s)]},
+                    'storage':{'resource_changes':[vm(STORAGE,storage)]}}
+
+    def test_joint_rebuild_passes_and_says_so(self):
+        for storage in (REPLACE,['create','delete']):
+            for every in (False,True):
+                with self.subTest(storage=storage,every=every):
+                    self.output.unlink(missing_ok=True);self.both([REPLACE]*3,storage);self.module.main(every)
+                    self.assertEqual(self.output.read_text(),'joint=true\n')
+
+    def test_other_changes_of_both_roots_are_refused(self):
+        for name,k3s,storage in [('worker-only replace',[['no-op'],REPLACE,['no-op']],REPLACE),
+                                 ('storage update',[REPLACE]*3,['update']),('storage delete',[REPLACE]*3,['delete']),
+                                 ('storage create',[REPLACE]*3,['create']),('first bootstrap',[['create']]*3,REPLACE),
+                                 ('k3s update',[['update']]*3,REPLACE)]:
+            with self.subTest(name):
+                self.both(k3s,storage)
+                with self.assertRaisesRegex(SystemExit,'one root \\(D25\\)'):self.module.main()
+                self.assertFalse(self.output.exists())
+
+    def test_stale_plan_of_a_joint_rebuild_is_refused(self):
+        for root in ('.','storage'):
+            with self.subTest(root=root):
+                self.both([REPLACE]*3,REPLACE);self.saved(root,'2','X',1)
+                with self.assertRaisesRegex(SystemExit,'saved plan is stale \\(root %s\\)'%re.escape(root)):self.module.main()
+                self.assertFalse(self.output.exists())
+
+    def test_unreadable_plan_of_a_joint_rebuild_is_refused(self):
+        self.both([REPLACE]*3,REPLACE);self.fail='terraform show'
+        with self.assertRaisesRegex(SystemExit,'could not be read \\(CalledProcessError\\)'):self.module.main()
+        self.assertFalse(self.output.exists())
+
+    def test_one_root_never_reads_a_plan(self):
+        self.saved('.','2','L',7);self.saved('storage','0','S',3);self.module.main(every=True)
+        self.assertFalse(any(a[1]=='show' for _,a in self.calls));self.assertFalse(self.output.exists())
 
     def test_no_saved_plan_is_left_to_maintenance_apply(self):
         self.module.main()  # dispatch and destroy mode download nothing
@@ -715,7 +918,14 @@ class WiringTests(unittest.TestCase):
         download=next(x for x in steps if x.get('name')=='Download Terraform plan and exitcode from S3')
         change=next(x for x in steps if 'maintenance_apply.py' in x.get('run',''))
         self.assertLess(steps.index(download),steps.index(change))
-        self.assertNotIn('if',change)
+        # Exactly one of the joint step and the k3s step runs, and without a status function never after a failure.
+        ifs={x['id']:x['if'] for x in steps if 'maintenance_apply.py' in x.get('run','')}
+        self.assertEqual(list(ifs),['joint','apply','apply-storage'])
+        for condition in ifs.values():
+            for gate in ['always()','cancelled()','failure()']:self.assertNotIn(gate,condition)
+        for joint in ['true','']:
+            runs=[eval(ifs[i].replace('steps.preflight.outputs.joint',repr(joint)),{'__builtins__':{}},{}) for i in ('joint','apply')]
+            self.assertEqual(runs,[joint=='true',joint!='true'])
         self.assertFalse(any(x.get('continue-on-error') for x in steps))
         for event in ['workflow_dispatch','pull_request','push','']:
             for mode in ['normal','drain','destroy']:
@@ -737,18 +947,20 @@ class WiringTests(unittest.TestCase):
                 self.assertNotIn('${{',step.get('run',''),action)
         mutation=[(name,step) for name,j in doc['jobs'].items() for step in j.get('steps',[])
                   if 'maintenance_apply.py' in step.get('run','')]
-        self.assertEqual([name for name,_ in mutation],['apply','apply'])
-        # The storage root applies second, only where the k3s step applies a downloaded saved plan.
-        storage=mutation[1][1]
+        self.assertEqual([name for name,_ in mutation],['apply']*3)
+        # The storage root applies last and not in a joint rebuild, only where the k3s step applies a downloaded saved plan.
+        storage=mutation[2][1]
         self.assertEqual(storage['id'],'apply-storage')
         self.assertLess(steps.index(change),steps.index(storage))
-        self.assertEqual(storage['if'],download['if'])
+        self.assertEqual(storage['if'],download['if']+" && steps.preflight.outputs.joint != 'true'")
         for event in ['workflow_dispatch','pull_request','push','']:
             for mode in ['normal','drain','destroy']:
                 expression=storage['if'].replace('&&',' and ').replace('env.APPLY_MODE',repr(mode)).replace('github.event_name',repr(event))
-                self.assertEqual(eval(expression,{'__builtins__':{}},{}),event!='workflow_dispatch' and mode!='destroy',(event,mode))
+                for joint in ['true','']:
+                    allowed=eval(expression.replace('steps.preflight.outputs.joint',repr(joint)),{'__builtins__':{}},{})
+                    self.assertEqual(allowed,event!='workflow_dispatch' and mode!='destroy' and not joint,(event,mode,joint))
         self.assertNotIn('always()',doc['jobs']['trigger-ansible']['if'])
-        self.assertEqual(job['outputs']['drained_nodes'], '${{ steps.apply.outputs.drained_nodes }}')
+        self.assertEqual(job['outputs']['drained_nodes'], '${{ steps.joint.outputs.drained_nodes || steps.apply.outputs.drained_nodes }}')
         dispatch=doc['jobs']['trigger-ansible']
         payload=dispatch['steps'][0]['with']['client-payload']
         self.assertEqual(json.loads(payload.replace('${{ needs.apply.outputs.drained_nodes }}', '["worker"]')),

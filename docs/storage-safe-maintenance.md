@@ -140,7 +140,10 @@ else forces a replace, for example a provider update: then read the plan job's l
 - the apply failed, or the VM is tainted or half-created: the lock stays held in `applying`, so read the log and release
   it first (apps `docs/runbooks/storage-vm-rebuild.md`, "Undo"). Then a new PR that changes `generation` again;
 - the VM was never touched and the rebuild can wait: a new PR that sets the old number back;
-- VM 101 is gone from Proxmox and from the state: any storage plan creates it, with no lift. If it exists on Proxmox but
+- VM 101 is gone from Proxmox and from the state: any storage plan creates it, with no lift. After a joint rebuild that
+  stopped there, `main` names a new k3s image too, so the next PR would change both roots and is refused: a create is no
+  joint rebuild. `(not rehearsed)` Open a PR that puts the old `k3s` entry back in `packer-manifest.json` (the `storage`
+  entry stays new), so that only the storage root changes. If VM 101 exists on Proxmox but
   not in the state, stop: a new `generation` does not help, because the plan only creates and the VMID is taken.
 
 A packer build that changed the storage template's name is a trap: a new `generation` still plans with the old name from
@@ -173,12 +176,35 @@ A refusal (`Refusing apply: storage guard: <reason>`) changes nothing and releas
 - No cluster, a node that is not `Ready`, or volumes stuck on the workers behind a dead storage VM: shut the three k3s VMs
   down (`qm stop` for one that hangs on the dead storage), then re-run the failed job (not rehearsed). The PR must be
   planned and green while those VMs still run on Proxmox, and nothing is pushed after they are off: with them off, the
-  k3s root plans to start them, and a PR that changes both roots is refused (D25). For a new plan start them first.
+  k3s root plans to start them, and that mix of both roots is refused (D25). For a new plan start them first.
 - `Proxmox lists no k3s VM`: they were destroyed, or the token cannot read them. Recreate the k3s VMs or fix the token
   first.
 
 Limits: it does not count iSCSI sessions on the storage VM (the runbook's drain gate does), it does not check a plan that
 only updates the VM, and Proxmox's status can lag by some seconds, so start no k3s VM during the apply.
+
+### Joint rebuild: the storage VM and the cluster in one run
+
+`(no real run yet)` A PR may change both roots only if the k3s plan replaces the control plane (the check above then
+forces every worker) and the storage plan replaces the storage VM. `scripts/apply_preflight.py` decides it, in the PR's
+plan job and again before the lock; every other mix is refused (D25). It is asked for by one line, `generation` + 1 in
+`storage/terraform.tfvars`, on the open `packer-build-<run>` PR, which then needs the label `apply-approved`.
+
+`apply.yml` then runs `maintenance_apply.py --joint --saved-plan` in place of its two apply steps, under one lock with
+the operation `terraform-joint`:
+
+1. Every check that reads only the plans and Proxmox, for both roots. A refusal changes nothing and frees the lock.
+2. Cordon the schedulable nodes and drain the workers. A failed drain is only a warning, because the next step decides.
+3. Ask the delete guard above every 10 s, for 10 minutes at most. An error counts as "not yet". Then drain the master and
+   ask again: the CSI attacher runs there, so an earlier drain could leave the last volumes attached.
+4. If it never passes: uncordon the nodes this run cordoned, free the lock, stop. Nothing was replaced.
+5. Apply `storage/` (stage `applying`), then the k3s root (stage `applying-k3s`), then send the usual dispatch.
+
+A failure in step 5 keeps the lock and sends nothing. ansible's deploy sees that the storage VM is new and prepares it
+before any app starts. The ways out of every stop: ansible `docs/maintenance-lock-release.md` 3.11. **While the storage
+VM is new and the k3s VMs are not replaced, merge nothing in terraform:** `main` already names the new image, so every
+next plan replaces the k3s VMs. The operator's steps: apps `docs/runbooks/storage-vm-rebuild.md`, "Together with the k3s
+VMs".
 
 ### A new control plane takes every worker
 
