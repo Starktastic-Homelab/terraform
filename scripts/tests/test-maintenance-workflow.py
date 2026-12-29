@@ -555,7 +555,8 @@ class JointTests(unittest.TestCase):
         if args[:3]==['kubectl','get','nodes']:out={'items':self.nodes}
         if args[:3]==['kubectl','get','volumeattachments']:
             # One entry per read, the last one repeats; None is an API that does not answer.
-            step=self.reads.pop(0) if len(self.reads)>1 else (self.reads or [[]])[0]
+            # The CSI attacher runs on the master: once that is drained, nothing detaches any more.
+            step=self.reads.pop(0) if len(self.reads)>1 and not self.kubectl('drain')[2:] else (self.reads or [[]])[0]
             if step is None:raise subprocess.CalledProcessError(1,args)
             out={'items':step}
         return subprocess.CompletedProcess(args,0,stdout=json.dumps(out))
@@ -578,8 +579,8 @@ class JointTests(unittest.TestCase):
     def test_order(self):
         self.joint()
         kinds=[' '.join(a[:2]) if a[0]!='terraform' else (cwd or 'k3s')+' '+a[1] for cwd,a in self.calls]
-        self.assertEqual(kinds,['k3s init','k3s show','storage init','storage show','kubectl get']+['kubectl cordon']*2+['kubectl drain']*3
-                         +['kubectl get']*2+['storage apply','k3s apply'])
+        self.assertEqual(kinds,['k3s init','k3s show','storage init','storage show','kubectl get']+['kubectl cordon']*2+['kubectl drain']*2+['kubectl get']*2
+                         +['kubectl drain']+['kubectl get']*2+['storage apply','k3s apply'])
         self.assertEqual(self.kubectl('drain'),['worker','held-worker','master'])
         self.assertTrue(all(a[3:]==DRAIN for a in self.commands if a[:2]==['kubectl','drain']))
         self.assertTrue(all(a==['terraform','apply','plan.tfplan'] for a in self.commands if a[:2]==['terraform','apply']))
@@ -607,7 +608,7 @@ class JointTests(unittest.TestCase):
         self.assertEqual((self.now,self.applies()),(20,['storage',None]))
 
     def test_read_error_while_waiting_is_not_drained(self):
-        self.pve.side_effect=[urllib.error.URLError('secret-detail'),self.vms];self.joint()
+        self.pve.side_effect=[urllib.error.URLError('secret-detail'),self.vms,self.vms];self.joint()
         self.assertEqual((self.now,self.applies()),(10,['storage',None]))
 
     def test_silent_cluster_while_waiting_is_not_drained(self):
@@ -622,6 +623,7 @@ class JointTests(unittest.TestCase):
     def test_stuck_volume_brings_the_house_back(self):
         self.reads=[[self.attachment()]];self.joint(SystemExit,'storage guard: .*sonarr on worker.*nothing was replaced, nodes uncordoned')
         self.assertEqual(self.kubectl('uncordon'),['worker','master'])  # held-worker was cordoned before this run
+        self.assertNotIn('master',self.kubectl('drain'))
         self.assertEqual((self.now,self.applies(),self.held()),(600,[],None))
 
     def test_failed_cordon_brings_the_house_back(self):
@@ -650,6 +652,15 @@ class JointTests(unittest.TestCase):
     def test_failed_drain_with_everything_detached_goes_on(self):
         self.fail='kubectl drain worker';self.joint()
         self.assertEqual((self.kubectl('drain'),self.applies()),(['worker','held-worker','master'],['storage',None]))
+
+    def test_volume_check_runs_again_after_the_master_drain(self):
+        seen=[]
+        def run(args,**kwargs):
+            if args[:3]==['kubectl','drain','master']:self.reads=[[self.attachment()]];seen.append('drained')
+            return self.run_command(args,**kwargs)
+        with patch('maintenance_apply.subprocess.run',side_effect=run),self.assertRaisesRegex(SystemExit,'sonarr on worker'):
+            maintenance_apply.execute_joint(self.lock)
+        self.assertEqual((seen,self.applies(),self.held()),(['drained'],[],None))
 
     def test_failed_storage_apply_never_touches_k3s(self):
         self.fail='storage: terraform apply';self.joint(subprocess.CalledProcessError)

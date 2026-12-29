@@ -19,13 +19,13 @@ DRAIN = ('--ignore-daemonsets', '--delete-emptydir-data', '--disable-eviction', 
 
 
 def drain_order(nodes):
-    """Every node name, workers first, and the names that are schedulable now."""
+    """The worker names, the master names, and the names that are schedulable now."""
     workers = []; masters = []
     for node in nodes:
         labels = node['metadata'].get('labels', {})
         group = masters if any(k in labels for k in ('node-role.kubernetes.io/master', 'node-role.kubernetes.io/control-plane')) else workers
         group.append(node['metadata']['name'])
-    return workers + masters, [n['metadata']['name'] for n in nodes if not n.get('spec', {}).get('unschedulable', False)]
+    return workers, masters, [n['metadata']['name'] for n in nodes if not n.get('spec', {}).get('unschedulable', False)]
 
 
 def write_handoff(changed, drained_nodes):
@@ -156,7 +156,8 @@ def execute(mode, saved_plan, root=Path('/maintenance'), workdir=None):
                 mode = 'drain'  # the lock keeps its terraform-normal name
         if mode == 'drain':
             nodes = json.loads(run('kubectl', 'get', 'nodes', '-o', 'json', capture=True).stdout)['items']
-            names, drained_nodes = drain_order(nodes)
+            workers, masters, drained_nodes = drain_order(nodes)
+            names = workers + masters
             for name in names:
                 run('kubectl', 'cordon', name)
             for name in names:
@@ -218,7 +219,7 @@ def execute_joint(root=Path('/maintenance')):
     if refusal:
         refuse(refusal)
     try:
-        names, schedulable = drain_order(kubectl('get', 'nodes')['items'])
+        workers, masters, schedulable = drain_order(kubectl('get', 'nodes')['items'])
     except Exception as error:
         refuse('the nodes could not be read (%s)' % type(error).__name__)
 
@@ -230,24 +231,28 @@ def execute_joint(root=Path('/maintenance')):
             run('kubectl', 'cordon', name)
     except subprocess.CalledProcessError:
         refusal = 'could not cordon ' + cordoned[-1]
-    if not refusal:
-        for name in names:
+    limit = None
+    # The workers first, until every volume is detached: the CSI attacher that detaches them runs on the master.
+    for group in (workers, masters):
+        if refusal:
+            break
+        for name in group:
             try:
                 run('kubectl', 'drain', name, *DRAIN)
             except subprocess.CalledProcessError:
                 print('::warning::drain of %s failed; the volume check decides' % name, flush=True)
-        limit = time.monotonic() + 600
+        limit = limit or time.monotonic() + 600  # one limit for both checks
         while True:
             verify(root, owner, nonce)  # outside the try: a lost lock stops the run at once
             try:
                 refusal = cluster_refusal(kubectl, check_clone_source.get('cluster/resources?type=vm'))
             except Exception as error:
                 refusal = 'could not be checked (%s)' % type(error).__name__
+            refusal = refusal and 'storage guard: ' + refusal
             if not refusal or time.monotonic() >= limit:
                 break
             print('Waiting for the drain: ' + refusal, flush=True)
             time.sleep(10)
-        refusal = refusal and 'storage guard: ' + refusal
     if refusal:
         stuck = []
         for name in cordoned:

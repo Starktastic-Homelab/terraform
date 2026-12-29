@@ -140,7 +140,10 @@ else forces a replace, for example a provider update: then read the plan job's l
 - the apply failed, or the VM is tainted or half-created: the lock stays held in `applying`, so read the log and release
   it first (apps `docs/runbooks/storage-vm-rebuild.md`, "Undo"). Then a new PR that changes `generation` again;
 - the VM was never touched and the rebuild can wait: a new PR that sets the old number back;
-- VM 101 is gone from Proxmox and from the state: any storage plan creates it, with no lift. If it exists on Proxmox but
+- VM 101 is gone from Proxmox and from the state: any storage plan creates it, with no lift. After a joint rebuild that
+  stopped there, `main` names a new k3s image too, so the next PR would change both roots and is refused: a create is no
+  joint rebuild. `(not rehearsed)` Open a PR that puts the old `k3s` entry back in `packer-manifest.json` (the `storage`
+  entry stays new), so that only the storage root changes. If VM 101 exists on Proxmox but
   not in the state, stop: a new `generation` does not help, because the plan only creates and the VMID is taken.
 
 A packer build that changed the storage template's name is a trap: a new `generation` still plans with the old name from
@@ -191,8 +194,9 @@ plan job and again before the lock; every other mix is refused (D25). It is aske
 the operation `terraform-joint`:
 
 1. Every check that reads only the plans and Proxmox, for both roots. A refusal changes nothing and frees the lock.
-2. Cordon the schedulable nodes and drain all of them. A failed drain is only a warning, because the next step decides.
-3. Ask the delete guard above every 10 s, for 10 minutes at most. An error counts as "not yet".
+2. Cordon the schedulable nodes and drain the workers. A failed drain is only a warning, because the next step decides.
+3. Ask the delete guard above every 10 s, for 10 minutes at most. An error counts as "not yet". Then drain the master and
+   ask again: the CSI attacher runs there, so an earlier drain could leave the last volumes attached.
 4. If it never passes: uncordon the nodes this run cordoned, free the lock, stop. Nothing was replaced.
 5. Apply `storage/` (stage `applying`), then the k3s root (stage `applying-k3s`), then send the usual dispatch.
 
