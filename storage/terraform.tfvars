@@ -6,7 +6,7 @@ storage_bridge      = "vmbr2"
 storage_ipv4        = "10.99.2.10/24"
 nameserver          = "10.9.9.1"
 cloudinit_datastore = "local-zfs"
-generation          = "4"
+generation          = "5"
 data_disks = [
   {
     interface         = "virtio1"
