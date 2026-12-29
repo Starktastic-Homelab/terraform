@@ -329,15 +329,27 @@ class ApplyWorkflow(unittest.TestCase):
                         'scripts/maintenance_apply.py --mode %s%s' % (mode, ' --saved-plan' if saved else '')])
 
     def test_storage_apply_never_dispatches(self):
-        self.assertEqual(self.job['outputs'], {'has_changes': '${{ steps.apply.outputs.has_changes }}',
-                                               'drained_nodes': '${{ steps.apply.outputs.drained_nodes }}'})
+        self.assertEqual(self.job['outputs'], {
+            key: '${{ steps.joint.outputs.%s || steps.apply.outputs.%s }}' % (key, key) for key in ('has_changes', 'drained_nodes')})
         dispatch = json.dumps(self.doc['jobs']['trigger-ansible'])
         self.assertNotIn('apply-storage', dispatch)
         # Not the bare word: the event type is infrastructure-changed.
         self.assertNotIn('outputs.changed', dispatch)
         self.assertIn('python3 scripts/maintenance_apply.py --mode normal --saved-plan --chdir storage', self.storage['run'])
-        self.assertEqual(self.storage['if'], self.download['if'])
+        self.assertEqual(self.storage['if'], self.download['if'] + " && steps.preflight.outputs.joint != 'true'")
         self.assertLess(index(self.job, 'id', 'apply'), index(self.job, 'id', 'apply-storage'))
+
+    def test_joint_rebuild_replaces_the_two_apply_steps(self):
+        joint = step(self.job, 'id', 'joint')
+        self.assertIn('scripts/apply_preflight.py', step(self.job, 'id', 'preflight')['run'])
+        self.assertEqual(joint['if'], "steps.preflight.outputs.joint == 'true'")
+        # != also holds when the preflight wrote nothing: dispatch, destroy mode, one root.
+        self.assertEqual(step(self.job, 'id', 'apply')['if'], "steps.preflight.outputs.joint != 'true'")
+        self.assertLess(index(self.job, 'id', 'preflight'), index(self.job, 'id', 'joint'))
+        box = Sandbox(self)
+        run = box.run(joint['run'], offline_env())
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(box.read('calls').splitlines(), ['scripts/maintenance_apply.py --joint --saved-plan'])
 
     def test_storage_apply_skips_only_when_unconfigured(self):
         box = Sandbox(self)

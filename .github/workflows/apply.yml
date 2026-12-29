@@ -133,8 +133,8 @@ jobs:
       volumes:
         - /var/lib/homelab-maintenance:/maintenance
     outputs:
-      has_changes: ${{ steps.apply.outputs.has_changes }}
-      drained_nodes: ${{ steps.apply.outputs.drained_nodes }}
+      has_changes: ${{ steps.joint.outputs.has_changes || steps.apply.outputs.has_changes }}
+      drained_nodes: ${{ steps.joint.outputs.drained_nodes || steps.apply.outputs.drained_nodes }}
     env:
       HOMELAB_RUNNER_INSTANCE: cc1aeeb7-4827-466c-9d4b-5dc6c881f193
       MAINTENANCE_OWNER: ${{ github.repository }}/${{ github.run_id }}/${{ github.run_attempt }}
@@ -217,11 +217,22 @@ jobs:
           PYTHON
 
       # Before the first lock, for both roots: no later step may refuse between a k3s apply and the dispatch.
+      # Writes joint=true when both roots change and it is a joint rebuild, and nothing in every other case.
       - name: Refuse a stale saved plan
+        id: preflight
         run: python3 scripts/apply_preflight.py
+
+      # One lock for both roots, storage first; the two steps below are for every other apply.
+      - name: Rebuild the storage VM and the cluster
+        id: joint
+        if: steps.preflight.outputs.joint == 'true'
+        run: |
+          . scripts/bpg_env.sh
+          python3 scripts/maintenance_apply.py --joint --saved-plan
 
       - name: Acquire ownership and execute infrastructure operation
         id: apply
+        if: steps.preflight.outputs.joint != 'true'
         run: |
           . scripts/bpg_env.sh
           if [ "$EVENT_NAME" != workflow_dispatch ] && [ "$APPLY_MODE" != destroy ]; then
@@ -233,7 +244,7 @@ jobs:
       # Normal mode from its saved plan only: never on dispatch or destroy, and never feeds trigger-ansible.
       - name: Apply the storage root
         id: apply-storage
-        if: env.APPLY_MODE != 'destroy' && github.event_name != 'workflow_dispatch'
+        if: env.APPLY_MODE != 'destroy' && github.event_name != 'workflow_dispatch' && steps.preflight.outputs.joint != 'true'
         run: |
           if [ ! -f storage/terraform.tfvars ] && [ ! -f storage/plan.exitcode ]; then
             echo 'storage root not configured: nothing to apply'
