@@ -62,7 +62,9 @@ overview is `../CLAUDE.md`.
 - `workflow_dispatch` on `apply.yml` plans and applies that unreviewed plan (the adoption gate applies) and always
   dispatches Ansible. Packer's `packer-build-<run>` PRs replace every VM, so they drain first (D41).
 - **A PR may change one root**: the plan fails when both the k3s root and `storage/` plan changes, and the apply
-  checks it again before the lock. `storage/` applies from its own saved plan (S3 `pr-<n>/<head sha>/storage/`) in
+  checks it again before the lock (`scripts/apply_preflight.py`). One exception, a joint rebuild: the k3s plan replaces
+  the control plane and the storage plan replaces the storage VM. Then `maintenance_apply.py --joint --saved-plan` does
+  both under one lock, storage first (`docs/storage-safe-maintenance.md`, "Joint rebuild"). `storage/` applies from its own saved plan (S3 `pr-<n>/<head sha>/storage/`) in
   normal mode only, after the k3s step, through `maintenance_apply.py --chdir storage` under the same lock; never on
   dispatch or in destroy mode, and it never dispatches Ansible. A PR that changes `generation` in
   `storage/terraform.tfvars` asks for a rebuild: its plan job lifts `prevent_destroy` for that one plan, so never edit
@@ -165,7 +167,8 @@ Changing a contract means changing both sides together; see `../CLAUDE.md`.
 
 - Image ← packer: `packer-manifest.json`; the `k3s` entry's `custom_data.vm_name` is read by name (`apply.yml`,
   `validate-and-plan.yml`, `drift.yml`) into `var.base_vm_name` (`variables.tf`).
-- Dispatch → ansible: `trigger-ansible` job in `apply.yml`; payload from `scripts/maintenance_apply.py`.
+- Dispatch → ansible: `trigger-ansible` job in `apply.yml`; payload from `scripts/maintenance_apply.py` (its
+  k3s step or its joint step).
 - Inventory → ansible: VM `tags` and `ipconfig0` in `main.tf`.
 - Maintenance lock ↔ ansible: helper checked out from ansible `main` in `apply.yml` and
   `validate-and-plan.yml` (the test in `scripts/tests/test-maintenance-workflow.py` holds it there).
