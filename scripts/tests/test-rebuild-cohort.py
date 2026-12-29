@@ -252,7 +252,8 @@ class Cohort(unittest.TestCase):
         for node in NODES:
             self.set_generation(state, document, node)
         self.assert_vms(self.plan(state, NEW_IMAGE), {node: ['no-op'] for node in NODES})  # the loss, asserted
-        document = self.plan(state, NEW_IMAGE, '-var=rebuild_nonce=1')
+        # Never the number in terraform.tfvars: a PR that bumps it is planned with its own number here.
+        document = self.plan(state, NEW_IMAGE, '-var=rebuild_nonce=999')
         self.assert_vms(document, {node: ['delete', 'create'] for node in NODES})
         from k3s_replace_guard import new_master_keeps_workers
         self.assertEqual(new_master_keeps_workers(document), '')
