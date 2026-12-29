@@ -285,18 +285,13 @@ class PlanWorkflow(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(box.read('calls').splitlines(), ['aws s3 rm %s --recursive --quiet' % prefix])
 
-    def test_one_root_per_pr(self):
+    def test_both_roots_may_change(self):
+        # apply_preflight.py --all, later in this job, refuses everything but a joint rebuild (D25).
         for k3s in (0, 2):
             for storage in (0, 2):
                 with self.subTest(k3s=k3s, storage=storage):
                     _, run = self.run_plan(k3s, storage)
-                    if k3s == storage == 2:
-                        self.assertNotEqual(run.returncode, 0)
-                        self.assertIn('changes both the k3s root and the storage root', run.stdout + run.stderr)
-                    else:
-                        self.assertEqual(run.returncode, 0, run.stderr)
-        _, run = self.run_plan(2, 2, tfvars=False)
-        self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_storage_plan_reads_manifest_only_with_tfvars(self):
         box, run = self.run_plan(0, 2, tfvars=False, manifest=None)  # main has no storage entry before Task 3.3

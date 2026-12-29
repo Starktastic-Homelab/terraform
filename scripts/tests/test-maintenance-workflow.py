@@ -33,6 +33,8 @@ VARS={'base_vm_name':{'value':BASE}}
 K3S_WORKER='module.worker_nodes[0].proxmox_virtual_environment_vm.vm'
 K3S_WORKER1='module.worker_nodes[1].proxmox_virtual_environment_vm.vm'
 K3S_MASTER='module.master_nodes[0].proxmox_virtual_environment_vm.vm'
+REPLACE=['delete','create']
+STORAGE='proxmox_virtual_environment_vm.storage'
 CANARY='module.canary.proxmox_virtual_environment_vm.vm'
 K3S_REPLACE={'resource_changes':[vm(K3S_WORKER,['delete','create'])],'variables':VARS}
 DRAIN=['--ignore-daemonsets','--delete-emptydir-data','--disable-eviction','--timeout=120s']
@@ -530,10 +532,15 @@ class PreflightTests(unittest.TestCase):
         spec=importlib.util.spec_from_file_location('apply_preflight',ROOT/'scripts/apply_preflight.py')
         self.module=importlib.util.module_from_spec(spec);spec.loader.exec_module(self.module)
         run=patch.object(self.module.subprocess,'run',side_effect=self.run_command);run.start();self.addCleanup(run.stop)
+        self.output=Path(self.tmp.name)/'output';self.plans={}
+        env=patch.dict(os.environ,{'GITHUB_OUTPUT':str(self.output)});env.start();self.addCleanup(env.stop)
 
     def run_command(self,args,**kwargs):
         self.calls.append((kwargs.get('cwd'),args))
         if self.fail and self.fail in ' '.join(args):raise subprocess.CalledProcessError(1,args)
+        if args[:2]==['terraform','show']:
+            self.assertIs(kwargs['capture_output'],True)  # a plan may hold secrets
+            return subprocess.CompletedProcess(args,0,stdout=json.dumps(self.plans[kwargs['cwd']]))
         return subprocess.CompletedProcess(args,0,stdout=json.dumps(self.state[kwargs['cwd']]))
 
     def saved(self,root,code,lineage,serial,zipped=True):
@@ -566,10 +573,43 @@ class PreflightTests(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit,'Refusing apply: saved plan .*%s.* \\(root %s\\)'%(pattern.replace('saved plan ',''),re.escape(root))):self.module.main()
                     self.assertFalse(any(a[0]!='terraform' or a[1] in('apply','destroy','plan') for _,a in self.calls))
 
-    def test_both_roots_changed_refuses_without_terraform(self):
+    def both(self,k3s,storage):
         self.saved('.','2','L',7);self.saved('storage','2','S',3)
-        with self.assertRaisesRegex(SystemExit,'one root \\(D25\\)'):self.module.main()
-        self.assertEqual(self.calls,[])
+        self.plans={'.':{'resource_changes':[vm(a,actions) for a,actions in zip((K3S_MASTER,K3S_WORKER,K3S_WORKER1),k3s)]},
+                    'storage':{'resource_changes':[vm(STORAGE,storage)]}}
+
+    def test_joint_rebuild_passes_and_says_so(self):
+        for storage in (REPLACE,['create','delete']):
+            for every in (False,True):
+                with self.subTest(storage=storage,every=every):
+                    self.output.unlink(missing_ok=True);self.both([REPLACE]*3,storage);self.module.main(every)
+                    self.assertEqual(self.output.read_text(),'joint=true\n')
+
+    def test_other_changes_of_both_roots_are_refused(self):
+        for name,k3s,storage in [('worker-only replace',[['no-op'],REPLACE,['no-op']],REPLACE),
+                                 ('storage update',[REPLACE]*3,['update']),('storage delete',[REPLACE]*3,['delete']),
+                                 ('storage create',[REPLACE]*3,['create']),('first bootstrap',[['create']]*3,REPLACE),
+                                 ('k3s update',[['update']]*3,REPLACE)]:
+            with self.subTest(name):
+                self.both(k3s,storage)
+                with self.assertRaisesRegex(SystemExit,'one root \\(D25\\)'):self.module.main()
+                self.assertFalse(self.output.exists())
+
+    def test_stale_plan_of_a_joint_rebuild_is_refused(self):
+        for root in ('.','storage'):
+            with self.subTest(root=root):
+                self.both([REPLACE]*3,REPLACE);self.saved(root,'2','X',1)
+                with self.assertRaisesRegex(SystemExit,'saved plan is stale \\(root %s\\)'%re.escape(root)):self.module.main()
+                self.assertFalse(self.output.exists())
+
+    def test_unreadable_plan_of_a_joint_rebuild_is_refused(self):
+        self.both([REPLACE]*3,REPLACE);self.fail='terraform show'
+        with self.assertRaisesRegex(SystemExit,'could not be read \\(CalledProcessError\\)'):self.module.main()
+        self.assertFalse(self.output.exists())
+
+    def test_one_root_never_reads_a_plan(self):
+        self.saved('.','2','L',7);self.saved('storage','0','S',3);self.module.main(every=True)
+        self.assertFalse(any(a[1]=='show' for _,a in self.calls));self.assertFalse(self.output.exists())
 
     def test_no_saved_plan_is_left_to_maintenance_apply(self):
         self.module.main()  # dispatch and destroy mode download nothing
