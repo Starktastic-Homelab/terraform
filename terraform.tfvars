@@ -12,7 +12,7 @@ os_disk_size = 96
 k3s_template_vmid = 901
 
 # Bump to rebuild every VM (ADR 0017 D50(i)).
-rebuild_nonce = 0
+rebuild_nonce = 1
 
 network_interfaces = [
   {
