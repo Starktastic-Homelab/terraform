@@ -47,9 +47,9 @@ one batch, and nothing restarts a VM after a failed apply: a failed run can leav
 
 ### Recovery after a failed replace (ADR 0017 D50(i))
 
-On a replace, `terraform_data.generation` updates before or alongside the VM's destroy. If the destroy then fails
-(with any error other than the shutdown timeout), state holds the new generation and the old VM, so the next plan
-has no trigger and does not replace it. Bring each step to Ben:
+Each VM's `terraform_data.generation` changes only after that VM's destroy has completed (apply run 48439924637,
+2026-12-10). So after a failed destroy (any error other than the shutdown timeout) state holds the old generation and
+the old VM, and the next plan shows that replace again: read it before any merge. Bring each step to Ben:
 
 1. Never dispatch `apply.yml` after a failed replace.
 2. Start every VM the failed run left stopped (`qm start <id>`) and wait until every node is Ready. Without this the
@@ -185,7 +185,11 @@ only updates the VM, and Proxmox's status can lag by some seconds, so start no k
 
 ### Joint rebuild: the storage VM and the cluster in one run
 
-`(no real run yet)` A PR may change both roots only if the k3s plan replaces the control plane (the check above then
+First real run: 2026-12-31 (#300, `apply.yml` run 52668461396 attempt 2), about 29 minutes from the cordon to every app
+healthy, volumes unchanged. Only the success path has run. It bumped `rebuild_nonce` on the images that already ran, so a
+joint rebuild on a `packer-build-<run>` PR is `(not rehearsed)`.
+
+A PR may change both roots only if the k3s plan replaces the control plane (the check above then
 forces every worker) and the storage plan replaces the storage VM. `scripts/apply_preflight.py` decides it, in the PR's
 plan job and again before the lock; every other mix is refused (D25). It is asked for by one line, `generation` + 1 in
 `storage/terraform.tfvars`, on the open `packer-build-<run>` PR, which then needs the label `apply-approved`.
