@@ -57,8 +57,8 @@ static addresses and the DNS server.
   before the control plane and created after it (`depends_on`). A plan that creates a control-plane VM and keeps
   a worker is refused, in the pull request and again before the apply (`scripts/k3s_replace_guard.py`).
   Worker-only changes stay independent.
-  After a replace whose destroy failed, the generation has already moved on: bump `rebuild_nonce` in a
-  pull request instead of dispatching (`docs/storage-safe-maintenance.md`).
+  The generation changes only after the VM's destroy, so after a failed destroy the next plan shows the replace
+  again: bump `rebuild_nonce` in a pull request instead of dispatching (`docs/storage-safe-maintenance.md`).
 - **No data disks on the k3s VMs.** Retained volumes live on the storage VM and reach the workers over
   iSCSI (apps ADR 0017), so the module manages only the boot disk and the cloud-init drive, and the VMs
   join no Proxmox resource pool. Proxmox CSI and its pool `k3s-csi` were retired in December 2026.

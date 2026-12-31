@@ -151,8 +151,8 @@ next. Never commit `.terraform/`, `.terraform.lock.hcl` or `*.tfplan`.
   `timeout_shutdown_vm = 240`, while the agent or ACPI is on (a hard stop tore Tempo blocks on 11-20). A
   guest that outlasts it is force-stopped by PVE and the destroy goes on (bpg #3374, unproven live). Any
   other destroy error fails the apply with the lock held, and VMs may be left stopped.
-- After a failed replace, never dispatch: `terraform_data.generation` already holds the new value, so the
-  next plan replaces nothing. Start the stopped VMs, release the lock by ansible
+- After a failed replace, never dispatch: `terraform_data.generation` changes only after the VM's destroy, so
+  the next plan shows that replace again. Start the stopped VMs, release the lock by ansible
   `docs/maintenance-lock-release.md`, then open a PR that bumps `rebuild_nonce` (ADR 0017 D50(i);
   `docs/storage-safe-maintenance.md`).
 - `reboot_after_update = false`: a CPU or memory change applies as pending, and bpg's read may already show
